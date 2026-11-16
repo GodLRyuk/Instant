@@ -5,10 +5,10 @@ import 'package:instant_delivery/controllers/auth_controller.dart';
 import 'package:instant_delivery/controllers/order_controller.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
 import 'package:instant_delivery/controllers/profile_controller.dart';
-import 'package:instant_delivery/pages/membership/pass_purchase_screen.dart';
 import 'package:instant_delivery/pages/orders/order_detail_page.dart';
 import 'package:instant_delivery/pages/orders/order_list_page.dart';
 import 'package:instant_delivery/pages/profile/edit_profile_page.dart';
+import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
 import 'package:instant_delivery/widgets/skeleton_loader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -347,7 +347,10 @@ class _ProfilePageState extends State<ProfilePage> {
                       : "Free delivery from ₹99/month",
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                onTap: () => Get.to(() => const PassPurchasePage()),
+                onTap: () => AppSnackbar.show(
+                  'Coming soon',
+                  'Pass membership will be available soon.',
+                ),
               );
             }),
 

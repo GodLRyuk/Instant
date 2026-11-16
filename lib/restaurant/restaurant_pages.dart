@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'razorpay_checkout.dart';
 import '../services/restaurant_api.dart';
+import '../services/cashfree_checkout.dart';
 import 'restaurant_cart_screen.dart';
 import 'restaurant_menu_screen.dart';
 import '../models/restaurant_models.dart';
@@ -39,6 +39,8 @@ class RestaurantHomeSection extends StatefulWidget {
 
 class _RestaurantHomeSectionState extends State<RestaurantHomeSection> {
   List<Restaurant> _restaurants = const [];
+  bool _loading = true;
+  String? _error;
 
   @override
   void initState() {
@@ -47,27 +49,88 @@ class _RestaurantHomeSectionState extends State<RestaurantHomeSection> {
   }
 
   Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      // final loc = await RestaurantModule.location?.call();
       final list = await RestaurantModule.api.restaurants();
       if (!mounted) return;
-      setState(() => _restaurants = list.take(8).toList());
+      setState(() {
+        _restaurants = list.take(8).toList();
+        _loading = false;
+      });
     } catch (error, stackTrace) {
       LogService.e(
         'Could not load restaurants for the home section',
         error: error,
         stackTrace: stackTrace,
       );
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = error is RestaurantApiException
+            ? error.message
+            : 'Could not load restaurants.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_restaurants.isEmpty) return const SizedBox.shrink();
-    return RestaurantSection(
-      restaurants: _restaurants,
-      onViewAll: () => openRestaurantsList(context),
-      onTap: (r) => openRestaurantMenu(context, r),
+    if (_restaurants.isNotEmpty) {
+      return RestaurantSection(
+        restaurants: _restaurants,
+        onViewAll: () => openRestaurantsList(context),
+        onTap: (r) => openRestaurantMenu(context, r),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E8),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.restaurant, color: Color(0xFFE65100), size: 28),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Hungry? Order food',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _loading
+                      ? 'Loading restaurants…'
+                      : _error ?? 'No restaurants are available right now.',
+                  style: const TextStyle(color: Color(0xFF666666)),
+                ),
+              ],
+            ),
+          ),
+          if (_loading)
+            const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else if (_error != null)
+            IconButton(
+              tooltip: 'Retry loading restaurants',
+              onPressed: _load,
+              icon: const Icon(Icons.refresh, color: Color(0xFFE65100)),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -167,6 +230,10 @@ class RestaurantCartPage extends StatefulWidget {
 
 class _RestaurantCartPageState extends State<RestaurantCartPage> {
   DeliveryAddress? _address = RestaurantModule.currentAddress();
+  bool _deliveryChargeLoading = false;
+  bool _servingArea = false;
+  String? _deliveryMessage;
+  int _deliveryChargeRequest = 0;
 
   @override
   void initState() {
@@ -178,6 +245,62 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
     await RestaurantModule.ensureAddressesLoaded?.call();
     if (!mounted) return;
     setState(() => _address = RestaurantModule.currentAddress());
+    await _refreshDeliveryCharge();
+  }
+
+  Future<void> _refreshDeliveryCharge() async {
+    final request = ++_deliveryChargeRequest;
+    final restaurant = RestaurantModule.cart.restaurant;
+    final address = _address;
+    if (restaurant == null || address == null) {
+      RestaurantModule.cart.setDeliveryFee(0);
+      if (mounted) {
+        setState(() {
+          _deliveryChargeLoading = false;
+          _servingArea = false;
+          _deliveryMessage = address == null
+              ? 'Choose a delivery address to check serviceability.'
+              : null;
+        });
+      }
+      return;
+    }
+
+    setState(() {
+      _deliveryChargeLoading = true;
+      _servingArea = false;
+      _deliveryMessage = null;
+    });
+    RestaurantModule.cart.setDeliveryFee(0);
+    try {
+      final quote = await RestaurantModule.api.deliveryCharge(
+        restaurantId: restaurant.id,
+        addressId: address.id,
+      );
+      if (!mounted || request != _deliveryChargeRequest) return;
+      RestaurantModule.cart.setDeliveryFee(
+        quote.servingArea ? quote.deliveryFee ?? 0 : 0,
+      );
+      setState(() {
+        _deliveryChargeLoading = false;
+        _servingArea = quote.servingArea;
+        _deliveryMessage = quote.message;
+      });
+    } on RestaurantApiException catch (e) {
+      if (!mounted || request != _deliveryChargeRequest) return;
+      setState(() {
+        _deliveryChargeLoading = false;
+        _servingArea = false;
+        _deliveryMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted || request != _deliveryChargeRequest) return;
+      setState(() {
+        _deliveryChargeLoading = false;
+        _servingArea = false;
+        _deliveryMessage = 'Could not calculate the delivery fee. Try again.';
+      });
+    }
   }
 
   void _toast(String message) {
@@ -189,7 +312,10 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
 
   Future<void> _changeAddress() async {
     final picked = await RestaurantModule.pickAddress(context);
-    if (picked != null && mounted) setState(() => _address = picked);
+    if (picked != null && mounted) {
+      setState(() => _address = picked);
+      await _refreshDeliveryCharge();
+    }
   }
 
   Future<void> _placeOrder(PaymentMethod method) async {
@@ -197,6 +323,11 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
     final cart = RestaurantModule.cart;
     final restaurant = cart.restaurant;
     if (restaurant == null || cart.isEmpty) return;
+
+    if (_deliveryChargeLoading || !_servingArea) {
+      _toast(_deliveryMessage ?? 'Delivery is unavailable at this address.');
+      return;
+    }
 
     if (_address == null) {
       _toast('Please choose a delivery address.');
@@ -213,34 +344,29 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
       );
 
       if (method == PaymentMethod.online) {
-        final info = order.razorpay;
+        final info = order.cashfree;
         if (info == null) {
           _toast('Could not start the payment. Please try again.');
           return;
         }
-        final paid = await RazorpayCheckout.pay(
-          keyId: info.keyId,
+        final checkout = await CashfreeCheckout.pay(
           orderId: info.orderId,
-          amountPaise: info.amountPaise,
-          name: RestaurantModule.appName,
-          description: 'Order ${order.orderNumber}',
-          contact: RestaurantModule.prefillContact?.call(),
-          email: RestaurantModule.prefillEmail?.call(),
+          paymentSessionId: info.paymentSessionId,
         );
-        if (paid == null) {
-          // Cancelled or failed: release the unpaid order so it does not hang around.
-          try {
-            await api.cancelOrder(order.id, reason: 'Payment not completed');
-          } catch (_) {}
-          _toast('Payment was not completed.');
-          return;
-        }
         try {
           order = await api.verifyPayment(
             orderId: order.id,
-            paymentId: paid.paymentId,
-            signature: paid.signature,
+            cashfreeOrderId: checkout.orderId.isEmpty
+                ? info.orderId
+                : checkout.orderId,
           );
+          if (order.paymentStatus.toUpperCase() != 'PAID') {
+            try {
+              await api.cancelOrder(order.id, reason: 'Payment not completed');
+            } catch (_) {}
+            _toast(checkout.errorMessage ?? 'Payment was not completed.');
+            return;
+          }
         } on RestaurantApiException catch (e) {
           _toast(
             'Payment received but could not be confirmed. Please contact support. (${e.message})',
@@ -265,6 +391,9 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
       cart: RestaurantModule.cart,
       addressLabel: _address?.label ?? 'address',
       addressText: _address?.text ?? 'Tap Change to choose where to deliver',
+      deliveryChargeLoading: _deliveryChargeLoading,
+      servingArea: _servingArea,
+      deliveryMessage: _deliveryMessage,
       onChangeAddress: _changeAddress,
       onPlaceOrder: _placeOrder,
     );

@@ -1,4 +1,3 @@
-import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:instant_delivery/route/app_routes.dart';
@@ -16,16 +15,36 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final AuthController authController = AuthController.instance;
+  final SecureStorage _secureStorage = SecureStorage();
+  late final Future<bool> _showBiometricLogin = _canUseBiometricLogin();
 
   final TextEditingController userNameController = TextEditingController();
 
   final TextEditingController passwordController = TextEditingController();
+
+  Future<bool> _canUseBiometricLogin() async {
+    final email = await _secureStorage.read('saved_email');
+    final password = await _secureStorage.read('saved_password');
+    if (email == null || email.isEmpty || password == null || password.isEmpty) {
+      return false;
+    }
+    return BiometricService().isAvailable();
+  }
+
+  @override
+  void dispose() {
+    userNameController.dispose();
+    passwordController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     // Get screen dimensions
     final double screenHeight = MediaQuery.of(context).size.height;
     final double screenWidth = MediaQuery.of(context).size.width;
+    final double formWidth = screenWidth > 600 ? 520 : screenWidth;
+    final double actionTextSize = (screenWidth * 0.04).clamp(14.0, 18.0);
 
     return Scaffold(
       body: Obx(
@@ -45,164 +64,180 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
                 child: SingleChildScrollView(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: screenWidth * 0.08,
-                      vertical: screenHeight * 0.08,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        SizedBox(height: screenHeight * 0.10),
-                        Image.asset(
-                          'assets/images/logo_transperent.png',
-                          width: screenWidth * 1,
-                          height: screenHeight * 0.25,
-                          fit: BoxFit.contain,
+                  child: Center(
+                    child: SizedBox(
+                      width: formWidth,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: screenWidth > 600
+                              ? 24
+                              : screenWidth * 0.08,
+                          vertical: screenHeight * 0.08,
                         ),
-                        // SizedBox(height: screenHeight * 0.10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(height: screenHeight * 0.10),
+                            Image.asset(
+                              'assets/images/logo_transperent.png',
+                              width: screenWidth > 600
+                                  ? 360
+                                  : screenWidth * 0.84,
+                              height: (screenHeight * 0.25).clamp(80.0, 180.0),
+                              fit: BoxFit.contain,
+                            ),
+                            // SizedBox(height: screenHeight * 0.10),
 
-                        // Username Field
-                        Container(
-                          width: double.infinity,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: screenWidth * 0.05,
-                            vertical: screenHeight * 0.002,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black12,
-                                blurRadius: 4, // softer shadow
-                                offset: Offset(0, 2),
+                            // Username Field
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: screenWidth * 0.05,
+                                vertical: screenHeight * 0.002,
                               ),
-                            ],
-                          ),
-                          child: TextField(
-                            controller: userNameController,
-                            decoration: InputDecoration(
-                              hintText: 'User Name',
-                              border: InputBorder.none,
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: screenHeight * 0.025),
-
-                        // Password Field
-                        Container(
-                          width: double.infinity,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: screenWidth * 0.05,
-                            vertical: screenHeight * 0.002,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black12,
-                                blurRadius: 4,
-                                offset: Offset(0, 2),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black12,
+                                    blurRadius: 4, // softer shadow
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                          child: TextField(
-                            controller: passwordController,
-                            obscureText: true,
-                            decoration: InputDecoration(
-                              hintText: 'Password',
-                              border: InputBorder.none,
+                              child: TextField(
+                                controller: userNameController,
+                                decoration: InputDecoration(
+                                  hintText: 'User Name',
+                                  border: InputBorder.none,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        SizedBox(height: screenHeight * 0.05),
+                            SizedBox(height: screenHeight * 0.025),
 
-                        // Login Button
-                        SizedBox(
-                          width: double.infinity,
-                          height: screenHeight * 0.065,
-                          child: CustomButton(
-                            text: 'Login',
-                            color: const Color.fromARGB(
-                              255,
-                              42,
-                              42,
-                              42,
-                            ), // lighter, brighter button
-                            width: 200,
-                            onPressed: () {
-                              authController.login(
-                                userNameController.text,
-                                passwordController.text,
-                              );
-                            },
-                          ),
-                        ),
-                        SizedBox(height: screenHeight * 0.02),
-
-                        // Register Text
-                        TextButton(
-                          onPressed: () {
-                            Get.toNamed(AppRoutes.registerPage);
-                          },
-                          child: Text(
-                            "Don't have an account? Register",
-                            style: TextStyle(
-                              color: Colors.white, // darker text for visibility
-                              fontSize: screenWidth * 0.04,
+                            // Password Field
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: screenWidth * 0.05,
+                                vertical: screenHeight * 0.002,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black12,
+                                    blurRadius: 4,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: TextField(
+                                controller: passwordController,
+                                obscureText: true,
+                                decoration: InputDecoration(
+                                  hintText: 'Password',
+                                  border: InputBorder.none,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        SizedBox(height: 20),
+                            SizedBox(height: screenHeight * 0.05),
 
-                        TextButton(
-                          onPressed: authController.continueAsGuest,
-                          child: Text(
-                            'Continue as Guest',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: screenWidth * 0.04,
-                              fontWeight: FontWeight.w600,
+                            // Login Button
+                            SizedBox(
+                              width: double.infinity,
+                              height: (screenHeight * 0.065).clamp(48.0, 56.0),
+                              child: CustomButton(
+                                text: 'Login',
+                                color: const Color.fromARGB(
+                                  255,
+                                  42,
+                                  42,
+                                  42,
+                                ), // lighter, brighter button
+                                width: 200,
+                                onPressed: () {
+                                  authController.login(
+                                    userNameController.text,
+                                    passwordController.text,
+                                  );
+                                },
+                              ),
                             ),
-                          ),
+                            SizedBox(height: screenHeight * 0.02),
+
+                            // Register Text
+                            TextButton(
+                              onPressed: () {
+                                Get.toNamed(AppRoutes.registerPage);
+                              },
+                              child: Text(
+                                "Don't have an account? Register",
+                                style: TextStyle(
+                                  color: Colors
+                                      .white, // darker text for visibility
+                                  fontSize: actionTextSize,
+                                ),
+                              ),
+                            ),
+                            SizedBox(height: 20),
+
+                            TextButton(
+                              onPressed: authController.continueAsGuest,
+                              child: Text(
+                                'Continue as Guest',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: actionTextSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+
+                            FutureBuilder<bool>(
+                              future: _showBiometricLogin,
+                              builder: (context, snapshot) {
+                                if (snapshot.data != true) {
+                                  return const SizedBox.shrink();
+                                }
+                                return IconButton(
+                                  tooltip: 'Sign in with fingerprint',
+                                  icon: const Icon(
+                                    Icons.fingerprint,
+                                    size: 50,
+                                    color: Colors.white,
+                                  ),
+                                  onPressed: () async {
+                                    final email = await _secureStorage.read(
+                                      'saved_email',
+                                    );
+                                    final password = await _secureStorage.read(
+                                      'saved_password',
+                                    );
+                                    if (email == null ||
+                                        email.isEmpty ||
+                                        password == null ||
+                                        password.isEmpty) {
+                                      return;
+                                    }
+
+                                    if (!await BiometricService()
+                                        .authenticate()) {
+                                      return;
+                                    }
+                                    await authController.login(
+                                      email,
+                                      password,
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                          ],
                         ),
-
-                        IconButton(
-                          icon: const Icon(
-                            Icons.fingerprint,
-                            size: 50,
-                            color: Colors.white,
-                          ),
-                          onPressed: () async {
-                            final biometric = BiometricService();
-                            final isAuthenticated = await biometric
-                                .authenticate();
-
-                            if (!isAuthenticated) return;
-
-                            final secureStorage = SecureStorage();
-
-                            String? email = await secureStorage.read(
-                              'saved_email',
-                            );
-                            String? password = await secureStorage.read(
-                              'saved_password',
-                            );
-
-                            if (email != null && password != null) {
-                              authController.login(email, password);
-                            } else {
-                              AppSnackbar.show(
-                                "Error",
-                                "No saved credentials found",
-                                snackPosition: SnackPosition.BOTTOM,
-                              );
-                            }
-                          },
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

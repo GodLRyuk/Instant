@@ -1,4 +1,3 @@
-import 'package:instant_delivery/widgets/app_snackbar.dart';
 // lib/controllers/pass_controller.dart
 
 import 'package:get/get_core/src/get_main.dart';
@@ -20,13 +19,12 @@ class PassController extends GetxController {
   final freeDeliveryMinOrder = 0.0.obs;
   final couponUnlockAt = 0.0.obs;
   final isLoading = false.obs;
-  final isPurchasing = false.obs;
 
-@override
-void onInit() {
-  super.onInit();
-  Future.microtask(() => fetchPassStatus());
-}
+  @override
+  void onInit() {
+    super.onInit();
+    Future.microtask(() => fetchPassStatus());
+  }
 
   Future<void> fetchPassStatus() async {
     try {
@@ -51,31 +49,6 @@ void onInit() {
       print("Pass status fallback to local: ${hasPass.value}");
     } finally {
       isLoading.value = false;
-    }
-  }
-
-  Future<void> purchasePass(String planType) async {
-    try {
-      isPurchasing.value = true;
-      final result = await _api.purchasePass(planType: planType);
-      if (result['statusCode'] == 200) {
-        await fetchPassStatus();
-        AppSnackbar.show(
-          "🎉 Pass Activated!",
-          result['data']['message'] ?? "Your pass is now active",
-          snackPosition: SnackPosition.TOP,
-        );
-      } else {
-        AppSnackbar.show(
-          "Error",
-          result['data']['error'] ?? "Something went wrong",
-          snackPosition: SnackPosition.BOTTOM,
-        );
-      }
-    } catch (e) {
-      AppSnackbar.show("Error", e.toString());
-    } finally {
-      isPurchasing.value = false;
     }
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 enum AppEnvironment {
   dev,
+  uat,
   prod;
 
   static AppEnvironment fromString(String value) {
@@ -10,6 +11,9 @@ enum AppEnvironment {
       case 'prod':
       case 'production':
         return AppEnvironment.prod;
+      case 'uat':
+      case 'staging':
+        return AppEnvironment.uat;
       case 'dev':
       case 'development':
       default:
@@ -17,7 +21,11 @@ enum AppEnvironment {
     }
   }
 
-  String get value => this == AppEnvironment.prod ? 'prod' : 'dev';
+  String get value => switch (this) {
+    AppEnvironment.dev => 'dev',
+    AppEnvironment.uat => 'uat',
+    AppEnvironment.prod => 'prod',
+  };
 }
 
 class AppConfig {
@@ -36,21 +44,53 @@ class AppConfig {
   }
 
   static bool get isProduction => environment == AppEnvironment.prod;
+  static bool get isUat => environment == AppEnvironment.uat;
+
+  static bool get isCashfreeProduction {
+    const buildEnvironment = String.fromEnvironment(
+      'CASHFREE_ENV',
+      defaultValue: '',
+    );
+    final cashfreeEnvironment = buildEnvironment.isNotEmpty
+        ? buildEnvironment.toLowerCase()
+        : (dotenv.env['CASHFREE_ENV']?.trim().toLowerCase() ?? '');
+
+    switch (cashfreeEnvironment) {
+      case 'sandbox':
+      case 'test':
+        return false;
+      case 'production':
+      case 'prod':
+      case 'live':
+        return true;
+      case '':
+        return kReleaseMode && isProduction;
+      default:
+        throw StateError(
+          'CASHFREE_ENV must be sandbox or production; received '
+          '"$cashfreeEnvironment".',
+        );
+    }
+  }
 
   static String get baseUrl {
     final prodUrl = dotenv.env['PROD_BASE_URL']?.trim() ?? '';
+    final uatUrl = dotenv.env['UAT_BASE_URL']?.trim() ?? '';
     final devUrl = dotenv.env['DEV_BASE_URL']?.trim() ?? '';
 
     if (isProduction) {
       if (prodUrl.isNotEmpty) return prodUrl;
-      if (devUrl.isNotEmpty) return devUrl;
       throw StateError(
         'PROD_BASE_URL is missing from .env for production builds.',
       );
     }
 
+    if (isUat) {
+      if (uatUrl.isNotEmpty) return uatUrl;
+      throw StateError('UAT_BASE_URL is missing from .env for UAT builds.');
+    }
+
     if (devUrl.isNotEmpty) return devUrl;
-    if (prodUrl.isNotEmpty) return prodUrl;
     throw StateError(
       'DEV_BASE_URL is missing from .env for development builds.',
     );
@@ -58,48 +98,37 @@ class AppConfig {
 
   static String get wsUrl {
     final prodWsUrl = dotenv.env['PROD_WS_URL']?.trim() ?? '';
+    final uatWsUrl = dotenv.env['UAT_WS_URL']?.trim() ?? '';
     final devWsUrl = dotenv.env['DEV_WS_URL']?.trim() ?? '';
 
     if (isProduction) {
       if (prodWsUrl.isNotEmpty) return prodWsUrl;
-      if (devWsUrl.isNotEmpty) return devWsUrl;
       throw StateError(
         'PROD_WS_URL is missing from .env for production builds.',
       );
     }
 
+    if (isUat) {
+      if (uatWsUrl.isNotEmpty) return uatWsUrl;
+      throw StateError('UAT_WS_URL is missing from .env for UAT builds.');
+    }
+
     if (devWsUrl.isNotEmpty) return devWsUrl;
-    if (prodWsUrl.isNotEmpty) return prodWsUrl;
     throw StateError('DEV_WS_URL is missing from .env for development builds.');
   }
 
   static void validateRuntimeConfiguration() {
     final baseUri = Uri.parse(baseUrl);
-    if (isProduction && baseUri.scheme != 'https') {
-      throw StateError('Base URL must use HTTPS in production builds.');
+    if (environment != AppEnvironment.dev && baseUri.scheme != 'https') {
+      throw StateError('Base URL must use HTTPS in UAT and production builds.');
     }
 
     final wsUri = Uri.parse(wsUrl);
-    if (isProduction && wsUri.scheme != 'wss') {
-      throw StateError('WebSocket URL must use wss:// in production builds.');
+    if (environment != AppEnvironment.dev && wsUri.scheme != 'wss') {
+      throw StateError(
+        'WebSocket URL must use wss:// in UAT and production builds.',
+      );
     }
-  }
-
-  // --- API Keys (Hybrid Approach) ---
-  static String get razorpayKey {
-    // 1. Check if it was passed via command line --dart-define (Highest priority)
-    const cmdLineKey = String.fromEnvironment('RAZORPAY_KEY');
-    if (cmdLineKey.isNotEmpty) return cmdLineKey;
-
-    // 2. Fallback to .env file (Development priority)
-    final envKey = dotenv.env['RAZORPAY_KEY'] ?? '';
-    if (envKey.isNotEmpty) return envKey;
-
-    if (isProduction) {
-      throw StateError('RAZORPAY_KEY is required in production builds.');
-    }
-
-    return 'rzp_test_StsVgck8iNAA8a';
   }
 
   // You can add other constants too

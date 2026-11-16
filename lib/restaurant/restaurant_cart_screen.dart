@@ -12,6 +12,9 @@ class RestaurantCartScreen extends StatefulWidget {
     required this.cart,
     required this.addressLabel,
     required this.addressText,
+    required this.deliveryChargeLoading,
+    required this.servingArea,
+    this.deliveryMessage,
     required this.onPlaceOrder,
     this.onChangeAddress,
     this.onBack,
@@ -20,10 +23,13 @@ class RestaurantCartScreen extends StatefulWidget {
   final RestaurantCart cart;
   final String addressLabel; // e.g. "Home"
   final String addressText;
+  final bool deliveryChargeLoading;
+  final bool servingArea;
+  final String? deliveryMessage;
   final VoidCallback? onChangeAddress;
   final VoidCallback? onBack;
 
-  /// Call your order API here (and open Razorpay when PaymentMethod.online).
+  /// Call your order API here (and open Cashfree when PaymentMethod.online).
   /// Clear the cart and navigate yourself when it succeeds.
   final Future<void> Function(PaymentMethod method) onPlaceOrder;
 
@@ -35,10 +41,10 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
   PaymentMethod _payment = PaymentMethod.online;
   bool _placing = false;
 
-  Future<void> _place() async {
+  Future<void> _place(PaymentMethod method) async {
     setState(() => _placing = true);
     try {
-      await widget.onPlaceOrder(_payment);
+      await widget.onPlaceOrder(method);
     } finally {
       if (mounted) setState(() => _placing = false);
     }
@@ -64,6 +70,8 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
           }
           final r = cart.restaurant!;
           final bill = cart.bill;
+          final bool codAvailable = bill.total <= 150;
+          final payment = codAvailable ? _payment : PaymentMethod.online;
           return Column(
             children: [
               RestaurantHeader(
@@ -129,7 +137,30 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                               '−${rupees(bill.discount)}',
                               valueColor: RColors.red,
                             ),
-                          _billRow('Delivery fee', rupees(bill.deliveryFee)),
+                          _billRow(
+                            'Delivery fee',
+                            widget.deliveryChargeLoading
+                                ? 'Checking…'
+                                : widget.servingArea
+                                ? rupees(bill.deliveryFee)
+                                : 'Unavailable',
+                          ),
+                          if (!widget.deliveryChargeLoading &&
+                              !widget.servingArea &&
+                              widget.deliveryMessage != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  widget.deliveryMessage!,
+                                  style: const TextStyle(
+                                    color: RColors.red,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
                           if (bill.packaging > 0)
                             _billRow('Packaging', rupees(bill.packaging)),
                           // _billRow('GST', rupees(bill.gst)),
@@ -186,13 +217,14 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              PillChip(
-                                label: 'Cash on delivery',
-                                selected: _payment == PaymentMethod.cod,
-                                onTap: () => setState(
-                                  () => _payment = PaymentMethod.cod,
+                              if (codAvailable)
+                                PillChip(
+                                  label: 'Cash on delivery',
+                                  selected: payment == PaymentMethod.cod,
+                                  onTap: () => setState(
+                                    () => _payment = PaymentMethod.cod,
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ],
@@ -222,7 +254,11 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                       width: double.infinity,
                       height: 52,
                       child: ElevatedButton(
-                        onPressed: _placing || !r.isOpen ? null : _place,
+                        onPressed: _placing || !r.isOpen ||
+                                widget.deliveryChargeLoading ||
+                                !widget.servingArea
+                            ? null
+                            : () => _place(payment),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: RColors.green,
                           foregroundColor: Colors.white,

@@ -30,6 +30,7 @@ class RestaurantBill {
 /// (Provider, GetIt, a global, or pass it down).
 class RestaurantCart extends ChangeNotifier {
   Restaurant? _restaurant;
+  double? _deliveryFee;
   final Map<int, CartLine> _lines = {};
 
   Restaurant? get restaurant => _restaurant;
@@ -43,6 +44,7 @@ class RestaurantCart extends ChangeNotifier {
     if (_restaurant?.id != restaurant.id) {
       _lines.clear();
       _restaurant = restaurant;
+      _deliveryFee = null;
     }
     final line = _lines[item.id];
     if (line == null) {
@@ -65,13 +67,22 @@ class RestaurantCart extends ChangeNotifier {
     if (line == null) return;
     line.qty--;
     if (line.qty <= 0) _lines.remove(item.id);
-    if (_lines.isEmpty) _restaurant = null;
+    if (_lines.isEmpty) {
+      _restaurant = null;
+      _deliveryFee = null;
+    }
     notifyListeners();
   }
 
   void clear() {
     _lines.clear();
     _restaurant = null;
+    _deliveryFee = null;
+    notifyListeners();
+  }
+
+  void setDeliveryFee(double fee) {
+    _deliveryFee = fee;
     notifyListeners();
   }
 
@@ -94,7 +105,7 @@ class RestaurantCart extends ChangeNotifier {
     return RestaurantBill(
       itemTotal: itemTotal,
       discount: discount,
-      deliveryFee: r?.deliveryFee ?? 0,
+      deliveryFee: _deliveryFee ?? r?.deliveryFee ?? 0,
       packaging: packaging,
       gst: gst,
     );

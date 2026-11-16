@@ -436,6 +436,30 @@ class ApiService {
     return response.data;
   }
 
+  /// Creates a pending Cashfree order for a membership pass. The server owns
+  /// the amount and returns `{order_id, payment_session_id}` under `cashfree`.
+  Future<Map<String, dynamic>> createPassPaymentSession({
+    required String planType,
+  }) async {
+    final response = await _dio.post(
+      '/promotions/pass/payment-session/',
+      data: {'plan_type': planType},
+    );
+    return {'data': response.data, 'statusCode': response.statusCode};
+  }
+
+  /// Verifies the Cashfree order server-side and activates the pass only when
+  /// the gateway reports a paid order.
+  Future<Map<String, dynamic>> verifyPassPayment({
+    required String cashfreeOrderId,
+  }) async {
+    final response = await _dio.post(
+      '/promotions/pass/verify-payment/',
+      data: {'cashfree_order_id': cashfreeOrderId},
+    );
+    return {'data': response.data, 'statusCode': response.statusCode};
+  }
+
   Future<List<dynamic>> getOrders() async {
     try {
       final response = await _dio.get("/orders/");
@@ -548,18 +572,6 @@ class ApiService {
       return response.statusCode == 200;
     } on DioException catch (e) {
       throw Exception(e.response?.data['message'] ?? "Remove wishlist error");
-    }
-  }
-
-  Future<Map<String, dynamic>> purchasePass({required String planType}) async {
-    try {
-      final response = await _dio.post(
-        '/promotions/pass/purchase/',
-        data: {'plan_type': planType},
-      );
-      return {"data": response.data, "statusCode": response.statusCode};
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['error'] ?? "Pass purchase failed");
     }
   }
 

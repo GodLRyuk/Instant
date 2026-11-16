@@ -194,7 +194,7 @@ class _RestaurantTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: 104,
+                  width: 240,
                   child: FoodImage(
                     url: r.imageUrl,
                     label: r.cuisines.isEmpty ? '' : r.cuisines.first,

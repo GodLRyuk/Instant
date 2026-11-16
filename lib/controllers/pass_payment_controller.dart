@@ -1,30 +1,19 @@
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:get/get.dart';
-import 'package:instant_delivery/config/app_config.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:instant_delivery/services/api_service.dart';
+import 'package:instant_delivery/services/cashfree_checkout.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
 import 'package:flutter/material.dart';
 
 class PassPaymentController extends GetxController {
   final ApiService _apiService = ApiService();
-  late Razorpay _razorpay;
 
   final isLoading = false.obs;
 
-  // Pending pass details — stored before Razorpay opens
+  // Pending pass details — stored until Cashfree payment is verified.
   String? _pendingPlanType;
   double? _pendingAmount;
-
-  @override
-  void onInit() {
-    super.onInit();
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleWallet);
-  }
 
   Future<void> purchasePass({
     required String planType,
@@ -33,57 +22,61 @@ class PassPaymentController extends GetxController {
     try {
       isLoading.value = true;
 
-      final prefs = await SharedPreferences.getInstance();
-
-      // Store pending details — used after Razorpay success
       _pendingPlanType = planType;
       _pendingAmount = amount;
 
-      // Open Razorpay
-      final options = {
-        'key': AppConfig.razorpayKey,
-        'amount': (amount * 100).toInt(),
-        'name': 'Instant Delivery',
-        'description':
-            '${planType == "MONTHLY" ? "Monthly" : "Yearly"} Delivery Pass',
-        'prefill': {
-          'contact': prefs.getString('phone') ?? '',
-          'email': prefs.getString('email') ?? '',
-        },
-        'theme': {'color': '#4CAF50'},
-      };
+      final start = await _apiService.createPassPaymentSession(
+        planType: planType,
+      );
+      final startData = start['data'];
+      if (start['statusCode'] != 200 && start['statusCode'] != 201) {
+        throw Exception('Could not start pass payment. Please try again.');
+      }
+      final sessionData = startData is Map && startData['cashfree'] is Map
+          ? startData['cashfree'] as Map
+          : startData as Map;
+      final orderId = sessionData['order_id']?.toString() ?? '';
+      final paymentSessionId =
+          sessionData['payment_session_id']?.toString() ?? '';
+      if (orderId.isEmpty || paymentSessionId.isEmpty) {
+        throw Exception('Server did not return Cashfree payment details.');
+      }
 
-      _razorpay.open(options);
+      final checkout = await CashfreeCheckout.pay(
+        orderId: orderId,
+        paymentSessionId: paymentSessionId,
+      );
+      await _verifyPassPayment(checkout);
     } catch (e) {
-      AppSnackbar.show("Error", e.toString(), snackPosition: SnackPosition.BOTTOM);
+      AppSnackbar.show(
+        "Error",
+        e.toString(),
+        snackPosition: SnackPosition.BOTTOM,
+      );
     } finally {
       isLoading.value = false;
     }
   }
 
-  // ── Razorpay success → activate pass on backend ───────────────
-  void _handleSuccess(PaymentSuccessResponse response) async {
-    await _activatePass(razorpayPaymentId: response.paymentId);
-  }
-
-  Future<void> _activatePass({String? razorpayPaymentId}) async {
+  Future<void> _verifyPassPayment(CashfreeCheckoutResult checkout) async {
     try {
-      isLoading.value = true;
-
-      final result = await _apiService.purchasePass(
-        planType: _pendingPlanType!,
+      final result = await _apiService.verifyPassPayment(
+        cashfreeOrderId: checkout.orderId,
       );
 
       final statusCode = result['statusCode'];
       final data = result['data'];
 
-      if (statusCode == 200) {
-        // ✅ Save pass details locally
+      if ((statusCode == 200 || statusCode == 201) &&
+          data is Map &&
+          (data['payment_status'] ?? '').toString().toUpperCase() == 'PAID') {
+        final planType = _pendingPlanType!;
+        final validUntil = data['valid_until']?.toString() ?? '';
         await _savePassLocally(
-          planType: _pendingPlanType!,
+          planType: planType,
           amount: _pendingAmount!,
-          validUntil: data['valid_until'] ?? '',
-          razorpayPaymentId: razorpayPaymentId ?? '',
+          validUntil: validUntil,
+          cashfreeOrderId: checkout.orderId,
         );
 
         // ✅ Refresh PassController so UI updates immediately
@@ -93,13 +86,13 @@ class PassPaymentController extends GetxController {
 
         _clearPending();
 
-        // ✅ Show success sheet
-        _showSuccessSheet(
-          planType: _pendingPlanType ?? 'MONTHLY',
-          validUntil: data['valid_until'] ?? '',
-        );
+        _showSuccessSheet(planType: planType, validUntil: validUntil);
       } else {
-        _showErrorSheet(data['error'] ?? 'Pass activation failed.');
+        final message =
+            checkout.errorMessage ??
+            (data is Map ? data['error']?.toString() : null) ??
+            'Payment was not completed.';
+        _showErrorSheet(message);
       }
     } catch (e) {
       _showErrorSheet('Something went wrong. Contact support.');
@@ -113,14 +106,14 @@ class PassPaymentController extends GetxController {
     required String planType,
     required double amount,
     required String validUntil,
-    required String razorpayPaymentId,
+    required String cashfreeOrderId,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('has_pass', true);
     await prefs.setString('pass_plan_type', planType);
     await prefs.setDouble('pass_amount_paid', amount);
     await prefs.setString('pass_valid_until', validUntil);
-    await prefs.setString('pass_payment_id', razorpayPaymentId);
+    await prefs.setString('pass_payment_id', cashfreeOrderId);
     await prefs.setString(
       'pass_purchased_at',
       DateTime.now().toIso8601String(),
@@ -130,23 +123,6 @@ class PassPaymentController extends GetxController {
   void _clearPending() {
     _pendingPlanType = null;
     _pendingAmount = null;
-  }
-
-  // ── Razorpay error ────────────────────────────────────────────
-  void _handleError(PaymentFailureResponse response) {
-    AppSnackbar.show(
-      "Payment Failed",
-      response.message ?? "Something went wrong",
-      snackPosition: SnackPosition.TOP,
-    );
-  }
-
-  void _handleWallet(ExternalWalletResponse response) {
-    AppSnackbar.show(
-      "Wallet",
-      response.walletName ?? "",
-      snackPosition: SnackPosition.BOTTOM,
-    );
   }
 
   // ── Success bottom sheet ──────────────────────────────────────
@@ -353,7 +329,6 @@ class PassPaymentController extends GetxController {
 
   @override
   void onClose() {
-    _razorpay.clear();
     super.onClose();
   }
 }

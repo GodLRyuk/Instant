@@ -702,37 +702,39 @@ class _HomePageState extends State<HomePage> {
                   );
                 }
 
-                // Guard against empty list
                 if (topBannerController.topbannerList.isEmpty) {
-                  return SizedBox(
-                    height: height * 0.2,
-                  ); // or a placeholder widget
+                  return const SizedBox.shrink();
                 }
 
                 final banner = topBannerController.topbannerList[0];
 
-                return Container(
-                  margin: EdgeInsets.symmetric(horizontal: width * 0.04),
-                  height: height * 0.2,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(width * 0.04),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: CachedNetworkImage(
-                    imageUrl: banner.image,
-                    fit: BoxFit.cover,
-                    placeholder: (context, url) => Container(
-                      color: Colors.grey.shade200,
-                      child: const SkeletonBox(),
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      margin: EdgeInsets.symmetric(horizontal: width * 0.04),
+                      height: height * 0.2,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(width * 0.04),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: CachedNetworkImage(
+                        imageUrl: banner.image,
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => Container(
+                          color: Colors.grey.shade200,
+                          child: const SkeletonBox(),
+                        ),
+                        errorWidget: (context, url, error) => Container(
+                          color: Colors.grey.shade200,
+                          child: const Icon(Icons.image_not_supported),
+                        ),
+                      ),
                     ),
-                    errorWidget: (context, url, error) => Container(
-                      color: Colors.grey.shade200,
-                      child: const Icon(Icons.image_not_supported),
-                    ),
-                  ),
+                    SizedBox(height: height * 0.015),
+                  ],
                 );
               }),
-              SizedBox(height: height * 0.015),
 
               FlashSaleStrip(controller: flashSaleController),
 
@@ -793,45 +795,57 @@ class _HomePageState extends State<HomePage> {
                   );
                 }
 
-                return SizedBox(
-                  height: height * 0.20,
-                  child: PageView.builder(
-                    controller: _midBannerController,
-                    itemCount: bannerController.bannerList.length,
-                    onPageChanged: (index) {
-                      setState(() {
-                        _currentPage = index;
-                      });
-                    },
-                    itemBuilder: (context, index) {
-                      final banner = bannerController.bannerList[index];
-                      return Container(
-                        margin: EdgeInsets.symmetric(horizontal: width * 0.04),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(width * 0.04),
-                          color: Colors.grey[200],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(width * 0.04),
-                          child: CachedNetworkImage(
-                            imageUrl: banner.image,
-                            fit: BoxFit.fill,
-                            placeholder: (context, url) =>
-                                const Center(child: const SkeletonBox()),
-                            errorWidget: (context, url, error) => const Center(
-                              child: Icon(
-                                Icons.image_not_supported,
-                                color: Colors.grey,
+                if (bannerController.bannerList.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: height * 0.20,
+                      child: PageView.builder(
+                        controller: _midBannerController,
+                        itemCount: bannerController.bannerList.length,
+                        onPageChanged: (index) {
+                          setState(() {
+                            _currentPage = index;
+                          });
+                        },
+                        itemBuilder: (context, index) {
+                          final banner = bannerController.bannerList[index];
+                          return Container(
+                            margin: EdgeInsets.symmetric(
+                              horizontal: width * 0.04,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(width * 0.04),
+                              color: Colors.grey[200],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(width * 0.04),
+                              child: CachedNetworkImage(
+                                imageUrl: banner.image,
+                                fit: BoxFit.fill,
+                                placeholder: (context, url) =>
+                                    const Center(child: SkeletonBox()),
+                                errorWidget: (context, url, error) =>
+                                    const Center(
+                                      child: Icon(
+                                        Icons.image_not_supported,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                          );
+                        },
+                      ),
+                    ),
+                    SizedBox(height: height * 0.02),
+                  ],
                 );
               }),
-              SizedBox(height: height * 0.02),
               // 🔥 Featured Products Title
               // ✅ PRODUCTS SECTION — 3-column grid
               Column(

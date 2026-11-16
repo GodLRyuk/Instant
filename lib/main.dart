@@ -1,6 +1,7 @@
 import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
 import 'package:instant_delivery/config/app_config.dart';
@@ -17,6 +18,7 @@ import 'bindings/auth_binding.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   runApp(const SplashScreen());
 
@@ -129,9 +131,7 @@ class _MyAppState extends State<MyApp> {
           ),
           child: child ?? const SizedBox.shrink(),
         ),
-        initialBinding: AuthBinding(
-          initialIsLoggedIn: widget.hasSavedSession,
-        ),
+        initialBinding: AuthBinding(initialIsLoggedIn: widget.hasSavedSession),
         initialRoute: widget.hasSeenOnboarding
             ? widget.hasSavedSession
                   ? AppRoutes.dashboardPage

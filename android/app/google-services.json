@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1052737060139:android:4f48bf8e6df22bfffe596e",
+        "mobilesdk_app_id": "1:1052737060139:android:b27588c2bb560021fe596e",
         "android_client_info": {
-          "package_name": "com.example.instant_delivery"
+          "package_name": "com.instant.instant_delivery"
         }
       },
       "oauth_client": [],

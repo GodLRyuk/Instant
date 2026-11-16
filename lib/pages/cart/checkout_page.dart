@@ -6,7 +6,6 @@ import 'package:instant_delivery/controllers/auth_controller.dart';
 import 'package:instant_delivery/controllers/coupon_controller.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
 import 'package:instant_delivery/pages/cart/payment_page.dart';
-import 'package:instant_delivery/pages/membership/pass_purchase_screen.dart';
 import 'package:instant_delivery/services/api_service.dart';
 import 'package:instant_delivery/services/location_service.dart'
     as LocationService;
@@ -54,13 +53,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
   int _deliveryValidationRequest = 0;
 
   final TextEditingController _couponCtrl = TextEditingController();
-  String _localCouponCode = '';
-  double _localDiscount = 0.0;
-
-  int get _totalQty => widget.items.fold<int>(
-    0,
-    (sum, item) => sum + (item['quantity'] as num).toInt(),
-  );
 
   bool get _couponPreApplied => widget.appliedCouponCode.isNotEmpty;
 
@@ -69,11 +61,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
     if (couponController.appliedCode.value.isNotEmpty) {
       return couponController.appliedCode.value;
     }
-    return _localCouponCode;
+    return '';
   }
 
-  double get _activeDiscount =>
-      _couponPreApplied ? widget.discountAmount : _localDiscount;
+  double get _activeDiscount => _couponPreApplied
+      ? widget.discountAmount
+      : couponController.discountAmount.value;
 
   // ── Delivery fee — free if pass active and subtotal ≥ min ────────
   double get deliveryCharge {
@@ -89,9 +82,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   double get finalAmount =>
-      (widget.totalAmount - _activeDiscount) +
-      deliveryCharge -
-      couponController.discountAmount.value;
+      (widget.totalAmount - _activeDiscount) + deliveryCharge;
 
   double get subtotal => widget.totalAmount + deliveryCharge;
 
@@ -213,11 +204,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   void _removeCoupon() {
-    setState(() {
-      _localCouponCode = '';
-      _localDiscount = 0.0;
-      _couponCtrl.clear();
-    });
+    couponController.removeCoupon();
+    _couponCtrl.clear();
   }
 
   @override
@@ -700,7 +688,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
                             if (addressController.selectedAddress.value ==
                                 null) {
-                              AppSnackbar.show("Error", "Please select an address");
+                              AppSnackbar.show(
+                                "Error",
+                                "Please select an address",
+                              );
                               return;
                             }
 
@@ -847,7 +838,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
     // No pass — show upsell banner
     return GestureDetector(
-      onTap: () => Get.to(() => const PassPurchasePage()),
+      onTap: _showPassComingSoon,
       child: Container(
         margin: EdgeInsets.fromLTRB(
           width * 0.04,
@@ -957,71 +948,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Members only hint
-          if (!passController.hasPass.value)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: GestureDetector(
-                onTap: () => Get.to(() => const PassPurchasePage()),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.amber.shade200),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock, color: Colors.amber.shade700, size: 14),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          "Coupons available for Pass members only. Get Pass →",
-                          style: TextStyle(
-                            color: Colors.amber.shade800,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-          // Coupon unlock progress for members
-          if (passController.hasPass.value &&
-              widget.totalAmount < passController.couponUnlockAt.value) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value:
-                          widget.totalAmount /
-                          passController.couponUnlockAt.value,
-                      backgroundColor: Colors.grey.shade200,
-                      color: Colors.green,
-                      minHeight: 6,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    "Add ₹${(passController.couponUnlockAt.value - widget.totalAmount).toStringAsFixed(0)} more to unlock coupons",
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                ],
-              ),
-            ),
-          ],
-
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1029,18 +955,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 child: TextField(
                   controller: _couponCtrl,
                   textCapitalization: TextCapitalization.characters,
-                  enabled:
-                      passController.hasPass.value &&
-                      widget.totalAmount >= passController.couponUnlockAt.value,
                   decoration: InputDecoration(
-                    hintText: !passController.hasPass.value
-                        ? "Available for Pass members"
-                        : widget.totalAmount <
-                              passController
-                                  .couponUnlockAt
-                                  .value // ✅ fix 1
-                        ? "Unlocks at ₹${passController.couponUnlockAt.value.toStringAsFixed(0)}"
-                        : "Enter coupon code",
+                    hintText: "Enter coupon code",
                     hintStyle: TextStyle(color: Colors.grey.shade400),
                     prefixIcon: const Icon(
                       Icons.confirmation_number_outlined,
@@ -1087,13 +1003,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                   ),
-                  onPressed:
-                      (isLoading ||
-                          !passController.hasPass.value ||
-                          widget.totalAmount <
-                              passController.couponUnlockAt.value) // ✅ fix 2
-                      ? null
-                      : _applyCoupon,
+                  onPressed: isLoading ? null : _applyCoupon,
                   child: isLoading
                       ? const SizedBox(
                           width: 18,
@@ -1116,6 +1026,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
     });
   }
 
+  void _showPassComingSoon() {
+    AppSnackbar.show('Coming soon', 'Pass membership will be available soon.');
+  }
+
   Future<void> _applyCoupon() async {
     final code = _couponCtrl.text.trim().toUpperCase();
     if (code.isEmpty) {
@@ -1125,7 +1039,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
     await couponController.applyCoupon(
       code: code,
       orderTotal: widget.totalAmount,
-      totalQty: _totalQty,
     );
   }
 
@@ -1178,7 +1091,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
               _inputFieldAddress(
                 "Full Address",
                 fullAddressCtrl,
-                onTap: () => _showLocationConfirm(fullAddressCtrl),
+                onTap: () => _showLocationConfirm(
+                  fullAddressCtrl,
+                  cityCtrl,
+                  stateCtrl,
+                  pincodeCtrl,
+                  nearestLandmarkCtrl,
+                ),
               ),
               _inputField("Name", nameCtrl),
               _inputField("Phone", phoneCtrl),
@@ -1253,7 +1172,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
     );
   }
 
-  void _showLocationConfirm(TextEditingController controller) {
+  void _showLocationConfirm(
+    TextEditingController addressController,
+    TextEditingController cityController,
+    TextEditingController stateController,
+    TextEditingController pincodeController,
+    TextEditingController nearestLandmarkController,
+  ) {
     Get.defaultDialog(
       title: "Use Current Location?",
       middleText: "We will fetch your exact location",
@@ -1268,12 +1193,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
         try {
           final data = await LocationService.getCurrentAddress();
           Get.back();
-          controller.text = data["fullAddress"]!;
+          addressController.text = data["fullAddress"] ?? '';
+          cityController.text = data["city"] ?? '';
+          stateController.text = data["state"] ?? '';
+          pincodeController.text = data["pincode"] ?? '';
+          nearestLandmarkController.text = data["nearestLandmark"] ?? '';
         } catch (e) {
           Get.back();
           AppSnackbar.show(
             "Error",
-            "Failed to get location",
+            e.toString().replaceFirst('Exception: ', ''),
             snackPosition: SnackPosition.BOTTOM,
           );
         }

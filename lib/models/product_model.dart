@@ -30,15 +30,24 @@ class ProductModel {
       id: json['id'] ?? 0,
       name: json['name'] ?? '',
       image: json['image'] ?? '',
-      price: double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
+      price: double.tryParse(
+            (json['selling_price'] ?? json['price'])?.toString() ?? '0',
+          ) ??
+          0.0,
       unit_size: double.tryParse(json['unit_size']?.toString() ?? '0') ?? 0.0,
       description: json['description'],
       categoryId: json['category'],
       unit_name: json['unit_name'] ?? '',
       discount_percent:
           double.tryParse(json['discount_percent']?.toString() ?? '0') ?? 0.0,
-      discounted_price:
-          double.tryParse(json['discounted_price']?.toString() ?? '0') ?? 0.0,
+      discounted_price: double.tryParse(
+            (json['discounted_price'] ??
+                    json['selling_price'] ??
+                    json['price'])
+                ?.toString() ??
+                '0',
+          ) ??
+          0.0,
       stock: json['stock'] != null ? int.tryParse(json['stock'].toString()) : 0,
     );
   }

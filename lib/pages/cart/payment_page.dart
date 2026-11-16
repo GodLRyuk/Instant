@@ -1,9 +1,7 @@
-import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:instant_delivery/controllers/payment_controller.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class PaymentPage extends StatefulWidget {
   final double totalAmount;
@@ -36,7 +34,7 @@ class PaymentPage extends StatefulWidget {
 }
 
 class _PaymentPageState extends State<PaymentPage> {
-  String selectedPayment = "GPay";
+  String selectedPayment = "Cashfree";
   final PaymentController paymentController = Get.put(PaymentController());
 
   // Tracks whether processPayment() is currently in flight, so we can
@@ -103,9 +101,11 @@ class _PaymentPageState extends State<PaymentPage> {
                 ),
                 const SizedBox(height: 15),
 
-                _paymentCard("Google Pay", "GPay", Icons.g_mobiledata),
-                _paymentCard("PhonePe", "PhonePe", Icons.phone_android),
-                _paymentCard("Paytm", "Paytm", Icons.account_balance_wallet),
+                _paymentCard(
+                  "Pay online with Cashfree (UPI, cards, net banking)",
+                  "Cashfree",
+                  Icons.account_balance_wallet,
+                ),
                 _paymentCard("Cash on Delivery", "COD", Icons.money),
               ],
             ),
@@ -200,29 +200,5 @@ class _PaymentPageState extends State<PaymentPage> {
         ),
       ),
     );
-  }
-
-  /// 🔥 COD ORDER
-  void placeOrderCOD() {
-    AppSnackbar.show("Success", "Order placed with Cash on Delivery");
-    // 👉 Call your order API here
-  }
-
-  /// 🔥 UPI
-  Future<void> openUpiApp({
-    required String upiId,
-    required String name,
-    required String amount,
-    required String note,
-  }) async {
-    final Uri uri = Uri.parse(
-      "upi://pay?pa=$upiId&pn=$name&am=$amount&cu=INR&tn=$note",
-    );
-
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      AppSnackbar.show("Error", "No UPI app found");
-    }
   }
 }

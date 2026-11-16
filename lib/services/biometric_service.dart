@@ -3,12 +3,20 @@ import 'package:local_auth/local_auth.dart';
 class BiometricService {
   final LocalAuthentication auth = LocalAuthentication();
 
+  Future<bool> isAvailable() async {
+    try {
+      if (!await auth.canCheckBiometrics || !await auth.isDeviceSupported()) {
+        return false;
+      }
+      return (await auth.getAvailableBiometrics()).isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> authenticate() async {
     try {
-      bool isAvailable = await auth.canCheckBiometrics;
-      bool isSupported = await auth.isDeviceSupported();
-
-      if (!isAvailable || !isSupported) return false;
+      if (!await isAvailable()) return false;
 
       return await auth.authenticate(
         localizedReason: 'Use fingerprint to login',

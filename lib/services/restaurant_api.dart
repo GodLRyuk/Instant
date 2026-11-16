@@ -64,24 +64,46 @@ class BillQuote {
   );
 }
 
-class RazorpayInfo {
-  const RazorpayInfo({
-    required this.keyId,
-    required this.orderId,
-    required this.amountPaise,
-    required this.currency,
+class DeliveryChargeQuote {
+  const DeliveryChargeQuote({
+    required this.servingArea,
+    required this.message,
+    required this.distanceKm,
+    required this.serviceRadiusKm,
+    this.deliveryFee,
   });
 
-  final String keyId;
-  final String orderId;
-  final int amountPaise;
-  final String currency;
+  final bool servingArea;
+  final String message;
+  final double? distanceKm;
+  final double? serviceRadiusKm;
+  final double? deliveryFee;
 
-  factory RazorpayInfo.fromJson(Map<String, dynamic> j) => RazorpayInfo(
-    keyId: j['key_id'] as String,
+  factory DeliveryChargeQuote.fromJson(Map<String, dynamic> json) =>
+      DeliveryChargeQuote(
+        servingArea: json['serving_area'] == true,
+        message: (json['message'] ?? '').toString(),
+        distanceKm: json['distance_km'] == null
+            ? null
+            : _d(json['distance_km']),
+        serviceRadiusKm: json['service_radius_km'] == null
+            ? null
+            : _d(json['service_radius_km']),
+        deliveryFee: json['delivery_fee'] == null
+            ? null
+            : _d(json['delivery_fee']),
+      );
+}
+
+class CashfreeInfo {
+  const CashfreeInfo({required this.orderId, required this.paymentSessionId});
+
+  final String orderId;
+  final String paymentSessionId;
+
+  factory CashfreeInfo.fromJson(Map<String, dynamic> j) => CashfreeInfo(
     orderId: j['order_id'] as String,
-    amountPaise: (j['amount'] as num).toInt(),
-    currency: (j['currency'] ?? 'INR') as String,
+    paymentSessionId: j['payment_session_id'] as String,
   );
 }
 
@@ -98,7 +120,7 @@ class PlacedOrder {
     required this.itemsText,
     this.deliveryOtp,
     this.createdAt,
-    this.razorpay,
+    this.cashfree,
   });
 
   final int id;
@@ -113,8 +135,8 @@ class PlacedOrder {
   final String itemsText; // "1 × Biryani, 2 × Naan"
   final String? deliveryOtp;
   final DateTime? createdAt;
-  final RazorpayInfo?
-  razorpay; // only on the response of placeOrder() for online payments
+  final CashfreeInfo?
+  cashfree; // only on the response of placeOrder() for online payments
 
   factory PlacedOrder.fromJson(Map<String, dynamic> j) {
     final items = (j['items'] as List? ?? const [])
@@ -132,9 +154,9 @@ class PlacedOrder {
       itemsText: items,
       deliveryOtp: j['delivery_otp']?.toString(),
       createdAt: DateTime.tryParse((j['created_at'] ?? '') as String),
-      razorpay: j['razorpay'] == null
+      cashfree: j['cashfree'] == null
           ? null
-          : RazorpayInfo.fromJson(j['razorpay'] as Map<String, dynamic>),
+          : CashfreeInfo.fromJson(j['cashfree'] as Map<String, dynamic>),
     );
   }
 }
@@ -169,8 +191,9 @@ abstract class _ApiClient {
   }
 
   Future<dynamic> _run(
-    Future<http.Response> Function(Map<String, String> headers) send,
-  ) async {
+    Future<http.Response> Function(Map<String, String> headers) send, {
+    Set<int> acceptedErrorStatuses = const {},
+  }) async {
     var response = await _once(send);
     if (response.statusCode == 401 && onUnauthorized != null) {
       try {
@@ -183,7 +206,8 @@ abstract class _ApiClient {
         );
       }
     }
-    if (response.statusCode >= 200 && response.statusCode < 300) {
+    if ((response.statusCode >= 200 && response.statusCode < 300) ||
+        acceptedErrorStatuses.contains(response.statusCode)) {
       if (response.bodyBytes.isEmpty) return null;
       return jsonDecode(utf8.decode(response.bodyBytes));
     }
@@ -216,7 +240,12 @@ abstract class _ApiClient {
 
   Future<dynamic> getJson(Uri u) => _run((h) => _client.get(u, headers: h));
 
-  Future<dynamic> sendJson(String method, Uri u, [Object? body]) => _run((h) {
+  Future<dynamic> sendJson(
+    String method,
+    Uri u, [
+    Object? body,
+    Set<int> acceptedErrorStatuses = const {},
+  ]) => _run((h) {
     final headers = {...h, 'Content-Type': 'application/json'};
     final encoded = body == null ? null : jsonEncode(body);
     if (method == 'POST')
@@ -226,7 +255,7 @@ abstract class _ApiClient {
     if (method == 'PUT') return _client.put(u, headers: headers, body: encoded);
     if (method == 'DELETE') return _client.delete(u, headers: headers);
     throw ArgumentError('Unsupported method $method');
-  });
+  }, acceptedErrorStatuses: acceptedErrorStatuses);
 
   Future<dynamic> sendMultipart(
     String method,
@@ -339,7 +368,20 @@ class RestaurantApi extends _ApiClient {
     return BillQuote.fromJson(data as Map<String, dynamic>);
   }
 
-  /// [paymentMethod] is 'online' or 'cod'. For online, the result has [PlacedOrder.razorpay].
+  Future<DeliveryChargeQuote> deliveryCharge({
+    required int restaurantId,
+    required int addressId,
+  }) async {
+    final data = await sendJson(
+      'POST',
+      uri('delivery-charge/'),
+      {'restaurant_id': restaurantId, 'address_id': addressId},
+      {400},
+    );
+    return DeliveryChargeQuote.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// [paymentMethod] is 'online' or 'cod'. For online, the result has [PlacedOrder.cashfree].
   Future<PlacedOrder> placeOrder({
     required int restaurantId,
     required List<CartLine> lines,
@@ -376,12 +418,10 @@ class RestaurantApi extends _ApiClient {
 
   Future<PlacedOrder> verifyPayment({
     required int orderId,
-    required String paymentId,
-    required String signature,
+    required String cashfreeOrderId,
   }) async => PlacedOrder.fromJson(
     await sendJson('POST', uri('orders/$orderId/verify-payment/'), {
-          'razorpay_payment_id': paymentId,
-          'razorpay_signature': signature,
+          'cashfree_order_id': cashfreeOrderId,
         })
         as Map<String, dynamic>,
   );

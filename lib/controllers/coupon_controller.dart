@@ -17,7 +17,6 @@ class CouponController extends GetxController {
   Future<void> applyCoupon({
     required String code,
     required double orderTotal,
-    required int totalQty,
   }) async {
     if (code.trim().isEmpty) {
       couponMessage.value = 'Please enter a coupon code.';
@@ -34,13 +33,13 @@ class CouponController extends GetxController {
       );
 
       if (data['success'] == true) {
-        final minQty = (data['min_order_amount'] as num).toDouble();
-
-        // ✅ CHECK MINIMUM QUANTITY
-        if (totalQty < minQty) {
+        final minOrderAmount = double.tryParse(
+          data['min_order_amount']?.toString() ?? '',
+        );
+        if (minOrderAmount != null && orderTotal < minOrderAmount) {
           _clearState();
           couponMessage.value =
-              'Minimum $minQty items required to use this coupon.';
+              'Minimum order amount of ₹${minOrderAmount.toStringAsFixed(0)} required to use this coupon.';
           return;
         }
 
@@ -63,7 +62,7 @@ class CouponController extends GetxController {
   // ── Remove coupon ──────────────────────────────────────────────
   void removeCoupon() {
     _clearState();
-    couponMessage.value = 'Coupon removed.';
+    couponMessage.value = '';
   }
 
   void _clearState() {

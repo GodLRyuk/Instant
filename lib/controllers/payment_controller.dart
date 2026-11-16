@@ -1,16 +1,13 @@
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:instant_delivery/config/app_config.dart';
 import 'package:instant_delivery/widgets/navigation/bottom_navigation.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
+import '../services/cashfree_checkout.dart';
 
 class PaymentController extends GetxController {
   var isLoading = false.obs;
 
-  late Razorpay _razorpay;
   final ApiService _apiService = ApiService();
 
   // Store pending order details (used in _handleSuccess after payment)
@@ -25,15 +22,6 @@ class PaymentController extends GetxController {
   String? _pendingScheduledDate;
   String? _pendingScheduledSlotStart;
   String? _pendingScheduledSlotEnd;
-
-  @override
-  void onInit() {
-    super.onInit();
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleWallet);
-  }
 
   Future<void> processPayment({
     required List items,
@@ -51,10 +39,7 @@ class PaymentController extends GetxController {
     try {
       isLoading.value = true;
 
-      final prefs = await SharedPreferences.getInstance();
-
-      // STEP 1: VALIDATE ONLY — no order created yet
-      // checks location, pincode, stock
+      // Validate location, service area, and stock before charging.
       final validateRes = await _apiService.validateOrder(
         items: items,
         addressId: address.id,
@@ -84,7 +69,8 @@ class PaymentController extends GetxController {
         return;
       }
 
-      // STEP 2: Validation passed — save details for after payment
+      // Keep checkout details in memory; the server creates an app order only
+      // after Cashfree payment verification succeeds.
       _pendingItems = items;
       _pendingAddress = address;
       _pendingAmount = totalAmount;
@@ -97,25 +83,13 @@ class PaymentController extends GetxController {
       _pendingScheduledSlotStart = scheduledSlotStart;
       _pendingScheduledSlotEnd = scheduledSlotEnd;
 
-      // COD: skip Razorpay, go straight to createOrder
+      // COD stays outside the online payment gateway.
       if (paymentMethod == "COD") {
         await _createOrder(paymentStatus: "PENDING");
         return;
       }
 
-      // STEP 3: Open Razorpay — only if validation passed
-      var options = {
-        'key': AppConfig.razorpayKey,
-        'amount': (totalAmount * 100).toInt(),
-        'name': 'Instant Delivery',
-        'description': 'Order Payment',
-        'prefill': {
-          'contact': prefs.getString('phone') ?? '',
-          'email': prefs.getString('email') ?? '',
-        },
-      };
-
-      _razorpay.open(options);
+      await _startCashfreePayment();
     } catch (e) {
       AppSnackbar.show("Error", e.toString());
     } finally {
@@ -123,12 +97,77 @@ class PaymentController extends GetxController {
     }
   }
 
-  // Payment succeeded — NOW create the order
-  void _handleSuccess(PaymentSuccessResponse response) async {
-    await _createOrder(paymentStatus: "PAID");
+  Future<void> _startCashfreePayment() async {
+    final created = await _apiService.createOrder(
+      items: _pendingItems!,
+      address_id: _pendingAddress!.id,
+      totalAmount: _pendingAmount!,
+      paymentMethod: 'cashfree',
+      paymentStatus: 'PENDING',
+      couponCode: _pendingCouponCode,
+      currentLat: _currentLat,
+      currentLng: _currentLng,
+      deliveryType: _pendingDeliveryType ?? 'ASAP',
+      scheduledDate: _pendingScheduledDate,
+      scheduledSlotStart: _pendingScheduledSlotStart,
+      scheduledSlotEnd: _pendingScheduledSlotEnd,
+    );
+    final data = created['data'];
+    if (created['statusCode'] != 200 && created['statusCode'] != 201) {
+      _showErrorSheet(_orderError(data));
+      return;
+    }
+
+    final orderData = data is Map ? data : const <String, dynamic>{};
+    final cashfree = orderData['cashfree'] is Map
+        ? orderData['cashfree'] as Map
+        : orderData;
+    final cashfreeOrderId =
+        cashfree['cashfree_order_id']?.toString() ??
+        cashfree['order_id']?.toString() ??
+        '';
+    final paymentSessionId = cashfree['payment_session_id']?.toString() ?? '';
+    if (cashfreeOrderId.isEmpty || paymentSessionId.isEmpty) {
+      _showErrorSheet(
+        'The server did not return Cashfree checkout details. Please try again.',
+      );
+      return;
+    }
+
+    final result = await CashfreeCheckout.pay(
+      orderId: cashfreeOrderId,
+      paymentSessionId: paymentSessionId,
+    );
+
+    // Checkout callbacks are not proof of payment. Ask our server to verify
+    // the Cashfree payment before the backend creates the app order.
+    try {
+      final verification = await _apiService.verifyPayment({
+        'cashfree_order_id': result.orderId.isEmpty
+            ? cashfreeOrderId
+            : result.orderId,
+      });
+      final verified = verification is Map ? verification : const {};
+      if ((verified['payment_status'] ?? '').toString().toUpperCase() ==
+          'PAID') {
+        _clearPending();
+        _showOrderPlaced();
+      } else {
+        _showErrorSheet(
+          result.errorMessage ?? 'Payment was not completed. Please try again.',
+        );
+      }
+    } catch (_) {
+      AppSnackbar.show(
+        'Payment status pending',
+        'We could not confirm your payment yet. Please check your orders or contact support.',
+        snackPosition: SnackPosition.TOP,
+      );
+    }
   }
 
-  // Shared order creation (called after Razorpay success or for COD)
+  // COD orders are created immediately; online orders are created only after
+  // the backend verifies the Cashfree payment.
   Future<void> _createOrder({required String paymentStatus}) async {
     try {
       isLoading.value = true;
@@ -151,27 +190,13 @@ class PaymentController extends GetxController {
       final statusCode = res["statusCode"];
       final resData = res["data"];
 
-      // Extremely unlikely to fail here since we pre-validated,
-      // but handle gracefully just in case (e.g. race condition on stock)
-      if (statusCode == 400) {
-        final errorMsg =
-            resData["location"] ??
-            resData["pincode"] ??
-            resData["error"] ??
-            "Order creation failed";
-        _showErrorSheet(errorMsg);
+      if (statusCode != 200 && statusCode != 201) {
+        _showErrorSheet(_orderError(resData));
         return;
       }
 
       _clearPending();
-
-      AppSnackbar.show(
-        "Success",
-        "Order Placed Successfully!",
-        snackPosition: SnackPosition.TOP,
-      );
-
-      Get.offAll(() => const MainNavigation(initialIndex: 2));
+      _showOrderPlaced();
     } catch (e) {
       AppSnackbar.show(
         "Error",
@@ -181,6 +206,27 @@ class PaymentController extends GetxController {
     } finally {
       isLoading.value = false;
     }
+  }
+
+  String _orderError(dynamic data) {
+    if (data is Map) {
+      return (data['location'] ??
+              data['pincode'] ??
+              data['error'] ??
+              data['message'] ??
+              'Order creation failed')
+          .toString();
+    }
+    return 'Order creation failed. Please try again.';
+  }
+
+  void _showOrderPlaced() {
+    AppSnackbar.show(
+      'Success',
+      'Order Placed Successfully!',
+      snackPosition: SnackPosition.TOP,
+    );
+    Get.offAll(() => const MainNavigation(initialIndex: 2));
   }
 
   void _clearPending() {
@@ -195,19 +241,6 @@ class PaymentController extends GetxController {
     _pendingScheduledDate = null;
     _pendingScheduledSlotStart = null;
     _pendingScheduledSlotEnd = null;
-  }
-
-  // Payment cancelled/failed — no order was created, nothing to clean up
-  void _handleError(PaymentFailureResponse response) {
-    AppSnackbar.show(
-      "Payment Failed",
-      response.message ?? "Something went wrong",
-      snackPosition: SnackPosition.TOP,
-    );
-  }
-
-  void _handleWallet(ExternalWalletResponse response) {
-    AppSnackbar.show("Wallet", response.walletName ?? "");
   }
 
   void _showErrorSheet(String message) {
@@ -284,7 +317,6 @@ class PaymentController extends GetxController {
 
   @override
   void onClose() {
-    _razorpay.clear();
     super.onClose();
   }
 }

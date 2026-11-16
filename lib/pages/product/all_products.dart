@@ -5,6 +5,7 @@ import 'package:instant_delivery/controllers/product_controller.dart';
 import 'package:instant_delivery/models/product_model.dart';
 import 'package:instant_delivery/pages/product/product_details_page.dart';
 import 'package:instant_delivery/widgets/branding/branding.dart';
+import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
 import 'package:instant_delivery/widgets/skeleton_loader.dart';
 
@@ -64,7 +65,15 @@ class AllProductsPage extends StatefulWidget {
 
 class _AllProductsPageState extends State<AllProductsPage> {
   late final ProductController productController;
+  final ProductController _searchProductController = ProductController(
+    loadOnInit: false,
+  );
+  final RxBool _isSearching = false.obs;
   bool isSearch = false;
+  List<ProductModel> _searchableProducts = [];
+  List<ProductModel>? _productsBeforeSearch;
+  String? _searchStartCategoryId;
+  int _searchRequestId = 0;
 
   final CategoryController categoryController = CategoryController(
     loadOnInit: false,
@@ -100,6 +109,7 @@ class _AllProductsPageState extends State<AllProductsPage> {
 
     if (isSearch) {
       final initialProducts = widget.initialProducts!;
+      _searchableProducts = initialProducts;
       _baseProducts.assignAll(initialProducts);
       productController.productList.assignAll(initialProducts);
     } else {
@@ -175,9 +185,13 @@ class _AllProductsPageState extends State<AllProductsPage> {
 
   // ── Category loading (re-establishes _baseProducts, then re-applies
   // whatever facet filters are currently selected — e.g. Price) ─────
-  Future<void> _loadCategoryProducts(String id) async {
+  Future<void> _loadCategoryProducts(
+    String id, {
+    bool forceRefresh = false,
+  }) async {
     if (isSearch) {
-      final all = widget.initialProducts ?? const <ProductModel>[];
+      final all = _searchableProducts;
+      _categoryFilterId = id == "all" ? null : id;
       if (id == "all") {
         _baseProducts.assignAll(all);
       } else {
@@ -188,8 +202,8 @@ class _AllProductsPageState extends State<AllProductsPage> {
     } else {
       _categoryFilterId = id == "all" ? null : id;
       if (id == "all") {
-        productController.isLoading.value = true;
-        await productController.fetchProducts();
+        if (forceRefresh) productController.isLoading.value = true;
+        await productController.fetchProducts(forceRefresh: forceRefresh);
       } else {
         await productController.fetchProductsByCategory(id);
       }
@@ -262,6 +276,7 @@ class _AllProductsPageState extends State<AllProductsPage> {
       ..dispose();
     searchController.dispose();
     productController.scrollController.dispose();
+    _searchProductController.scrollController.dispose();
     super.dispose();
   }
 
@@ -275,16 +290,25 @@ class _AllProductsPageState extends State<AllProductsPage> {
         showBackButton: true,
       ),
       body: Obx(() {
-        if (productController.isLoading.value) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: ProductGridSkeleton(),
+        if (productController.isLoading.value || _isSearching.value) {
+          return Column(
+            children: [
+              _buildSearchBar(),
+              const Expanded(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: ProductGridSkeleton(),
+                ),
+              ),
+            ],
           );
         }
         return CustomScrollView(
           controller: _scrollController,
           physics: const BouncingScrollPhysics(),
           slivers: [
+            SliverToBoxAdapter(child: _buildSearchBar()),
+
             // ── Filter chip bar ──────────────────────────────────
             SliverToBoxAdapter(child: _buildFilterBar()),
 
@@ -336,6 +360,109 @@ class _AllProductsPageState extends State<AllProductsPage> {
         );
       }),
       bottomNavigationBar: const AppFooterBranding(),
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+      child: TextField(
+        controller: searchController,
+        textInputAction: TextInputAction.search,
+        onChanged: (_) => setState(() {}),
+        onSubmitted: _searchProducts,
+        decoration: InputDecoration(
+          hintText: "Search products...",
+          filled: true,
+          fillColor: Colors.white,
+          prefixIcon: const Icon(Icons.search_rounded, color: _kTextMuted),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (searchController.text.isNotEmpty)
+                IconButton(
+                  tooltip: "Clear search",
+                  icon: const Icon(Icons.close_rounded, color: _kTextMuted),
+                  onPressed: _clearSearch,
+                ),
+              IconButton(
+                tooltip: "Search",
+                icon: const Icon(Icons.search_rounded, color: _kPrimary),
+                onPressed: () => _searchProducts(searchController.text),
+              ),
+            ],
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _kBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _kBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _kPrimary),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _searchProducts(String query) async {
+    final trimmedQuery = query.trim();
+    if (trimmedQuery.isEmpty || _isSearching.value) return;
+
+    final requestId = ++_searchRequestId;
+    if (widget.initialProducts == null && _productsBeforeSearch == null) {
+      _productsBeforeSearch = _baseProducts.cast<ProductModel>().toList();
+      _searchStartCategoryId = selectedCategoryId.value;
+    }
+
+    _isSearching.value = true;
+    try {
+      await _searchProductController.filterBySearch(trimmedQuery);
+      if (!mounted || requestId != _searchRequestId) return;
+
+      isSearch = true;
+      _searchableProducts = _searchProductController.productList.toList();
+      await _loadCategoryProducts(selectedCategoryId.value);
+    } catch (error) {
+      if (mounted && requestId == _searchRequestId) {
+        AppSnackbar.show("Search failed", error.toString());
+      }
+    } finally {
+      _isSearching.value = false;
+    }
+  }
+
+  Future<void> _clearSearch() async {
+    searchController.clear();
+    setState(() {});
+    ++_searchRequestId;
+
+    if (widget.initialProducts == null) {
+      final previousProducts = _productsBeforeSearch;
+      if (previousProducts == null) return;
+
+      isSearch = false;
+      final sameCategory = _searchStartCategoryId == selectedCategoryId.value;
+      _productsBeforeSearch = null;
+      _searchStartCategoryId = null;
+      if (sameCategory) {
+        _baseProducts.assignAll(previousProducts);
+        _applyFacetFilters();
+        _scheduleLoadIfNeeded();
+        return;
+      }
+    } else {
+      isSearch = true;
+      _searchableProducts = widget.initialProducts!;
+    }
+    await _loadCategoryProducts(
+      selectedCategoryId.value,
+      forceRefresh: widget.initialProducts == null,
     );
   }
 
@@ -958,6 +1085,7 @@ class _ProductCard extends StatelessWidget {
     final int stock = (product.stock ?? 0) as int;
     final bool isOutOfStock = stock == 0;
     final bool isLowStock = !isOutOfStock && stock <= 5;
+    final int batteryLevel = (stock / 5).ceil().clamp(1, 6);
 
     final double originalPrice = (product.price as num).toDouble();
     final double discountedPrice = (product.discounted_price as num).toDouble();
@@ -1203,29 +1331,40 @@ class _ProductCard extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.bolt_rounded,
-                    size: 11,
-                    color: Colors.grey.shade500,
-                  ),
+                  Icon(Icons.bolt_rounded, size: 11, color: Color(0xFF5B5A5A)),
                   const SizedBox(width: 1),
                   Text(
                     deliveryTime,
-                    style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Color.fromARGB(255, 68, 66, 66),
+                    ),
                   ),
                 ],
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.inventory_2_outlined,
-                    size: 10,
-                    color: isOutOfStock
-                        ? Colors.red.shade300
-                        : isLowStock
-                        ? Colors.orange.shade400
-                        : Colors.grey.shade400,
+                  RotatedBox(
+                    quarterTurns: 1,
+                    child: Icon(
+                      isOutOfStock
+                          ? Icons.battery_0_bar_rounded
+                          : switch (batteryLevel) {
+                              1 => Icons.battery_1_bar_rounded,
+                              2 => Icons.battery_2_bar_rounded,
+                              3 => Icons.battery_3_bar_rounded,
+                              4 => Icons.battery_4_bar_rounded,
+                              5 => Icons.battery_5_bar_rounded,
+                              _ => Icons.battery_6_bar_rounded,
+                            },
+                      size: 12,
+                      color: isOutOfStock
+                          ? Colors.red.shade300
+                          : isLowStock
+                          ? Colors.orange.shade400
+                          : Color(0xFF5B5A5A),
+                    ),
                   ),
                   const SizedBox(width: 1),
                   Text(
@@ -1237,7 +1376,7 @@ class _ProductCard extends StatelessWidget {
                           ? Colors.red.shade400
                           : isLowStock
                           ? Colors.orange.shade600
-                          : Colors.grey.shade500,
+                          : const Color(0xFF5B5A5A),
                     ),
                   ),
                 ],

@@ -5,7 +5,6 @@ import 'package:instant_delivery/controllers/cart_controller.dart';
 import 'package:instant_delivery/controllers/coupon_controller.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
 import 'package:instant_delivery/pages/cart/checkout_page.dart';
-import 'package:instant_delivery/pages/membership/pass_purchase_screen.dart';
 import 'package:instant_delivery/services/api_service.dart';
 import 'package:instant_delivery/utils/delivery_charge.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
@@ -599,7 +598,10 @@ class _CartPageState extends State<CartPage> {
       }
 
       return GestureDetector(
-        onTap: () => Get.to(() => const PassPurchasePage()),
+        onTap: () => AppSnackbar.show(
+          'Coming soon',
+          'Pass membership will be available soon.',
+        ),
         child: Container(
           margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           padding: const EdgeInsets.all(12),
@@ -663,7 +665,7 @@ class _CartPageState extends State<CartPage> {
 
           Get.to(
             () => CheckoutPage(
-              totalAmount: finalAmount,
+              totalAmount: cartController.cart.value?.cartTotal ?? 0.0,
               items: items,
               appliedCouponCode: couponController.appliedCode.value,
               discountAmount: couponController.discountAmount.value,
@@ -792,10 +794,6 @@ class _CartPageState extends State<CartPage> {
                 couponController.applyCoupon(
                   code: _couponTextCtrl.text,
                   orderTotal: cartController.cart.value?.cartTotal ?? 0,
-                  totalQty: cartController.cartItems.fold<int>(
-                    0,
-                    (int sum, item) => sum + (item.quantity as num).toInt(),
-                  ),
                 );
               },
               child: const Text("Apply"),

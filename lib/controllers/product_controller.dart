@@ -212,7 +212,10 @@ class ProductController extends GetxController {
     try {
       if (_bannersLoaded && !forceRefresh) return;
       if (!forceRefresh && bannerList.isEmpty) {
-        _bannersLoaded = await _restoreCachedBannerList(_bannersCacheKey, bannerList);
+        _bannersLoaded = await _restoreCachedBannerList(
+          _bannersCacheKey,
+          bannerList,
+        );
       }
       if (_bannersLoaded && !forceRefresh) return;
       if (bannerList.isEmpty) isLoading(true);
@@ -236,7 +239,10 @@ class ProductController extends GetxController {
     try {
       if (_topBannersLoaded && !forceRefresh) return;
       if (!forceRefresh && topbannerList.isEmpty) {
-        _topBannersLoaded = await _restoreCachedBannerList(_topBannersCacheKey, topbannerList);
+        _topBannersLoaded = await _restoreCachedBannerList(
+          _topBannersCacheKey,
+          topbannerList,
+        );
       }
       if (_topBannersLoaded && !forceRefresh) return;
       if (topbannerList.isEmpty) isLoading(true);
@@ -320,16 +326,18 @@ class ProductController extends GetxController {
   Future<void> filterBySearch(String product) async {
     isLoading(true);
 
-    final response = await _apiService.getProductBysearch(product);
+    try {
+      final response = await _apiService.getProductBysearch(product);
 
-    final data = response
-        .map<ProductModel>((e) => ProductModel.fromJson(e))
-        .toList();
+      final data = response
+          .map<ProductModel>((e) => ProductModel.fromJson(e))
+          .toList();
 
-    productList.assignAll(data); // ✅ UI list
-    productListBackup.assignAll(data); // ✅ optional backup
-
-    isLoading(false);
+      productList.assignAll(data);
+      productListBackup.assignAll(data);
+    } finally {
+      isLoading(false);
+    }
   }
 
   Future<void> loadProductReviews(int productId) async {
