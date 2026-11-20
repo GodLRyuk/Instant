@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'restaurant_cart.dart';
 import '../models/restaurant_models.dart';
+import '../services/restaurant_api.dart';
 import '../widgets/restaurant_widgets.dart';
 
 enum PaymentMethod { online, cod }
@@ -15,6 +16,10 @@ class RestaurantCartScreen extends StatefulWidget {
     required this.deliveryChargeLoading,
     required this.servingArea,
     this.deliveryMessage,
+    required this.quote,
+    required this.quoteLoading,
+    this.quoteError,
+    required this.onRetryQuote,
     required this.onPlaceOrder,
     this.onChangeAddress,
     this.onBack,
@@ -26,6 +31,10 @@ class RestaurantCartScreen extends StatefulWidget {
   final bool deliveryChargeLoading;
   final bool servingArea;
   final String? deliveryMessage;
+  final BillQuote? quote;
+  final bool quoteLoading;
+  final String? quoteError;
+  final VoidCallback onRetryQuote;
   final VoidCallback? onChangeAddress;
   final VoidCallback? onBack;
 
@@ -38,10 +47,13 @@ class RestaurantCartScreen extends StatefulWidget {
 }
 
 class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
+  static const _cardColor = Color(0xFFF5F5F2);
+
   PaymentMethod _payment = PaymentMethod.online;
   bool _placing = false;
 
   Future<void> _place(PaymentMethod method) async {
+    if (_placing) return;
     setState(() => _placing = true);
     try {
       await widget.onPlaceOrder(method);
@@ -53,7 +65,7 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: RColors.bg,
+      backgroundColor: Colors.white,
       body: ListenableBuilder(
         listenable: widget.cart,
         builder: (context, _) {
@@ -69,8 +81,8 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
             );
           }
           final r = cart.restaurant!;
-          final bill = cart.bill;
-          final bool codAvailable = bill.total <= 150;
+          final bill = widget.quote;
+          final bool codAvailable = bill != null && bill.total <= 150;
           final payment = codAvailable ? _payment : PaymentMethod.online;
           return Column(
             children: [
@@ -81,43 +93,16 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
               ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                   children: [
-                    _card(
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < cart.lines.length; i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            _lineRow(cart, cart.lines[i]),
-                          ],
-                        ],
+                    _deliveryLocation(),
+                    const SizedBox(height: 24),
+                    for (final line in cart.lines)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _card(child: _lineRow(cart, line)),
                       ),
-                    ),
-                    if (bill.discount > 0) ...[
-                      const SizedBox(height: 10),
-                      _card(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              '${r.offerCode ?? 'Offer'} applied',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: RColors.green,
-                              ),
-                            ),
-                            Text(
-                              '−${rupees(bill.discount)}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: RColors.red,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     _card(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,111 +115,87 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          _billRow('Item total', rupees(bill.itemTotal)),
-                          if (bill.discount > 0)
-                            _billRow(
-                              'Restaurant discount',
-                              '−${rupees(bill.discount)}',
-                              valueColor: RColors.red,
-                            ),
-                          _billRow(
-                            'Delivery fee',
-                            widget.deliveryChargeLoading
-                                ? 'Checking…'
-                                : widget.servingArea
-                                ? rupees(bill.deliveryFee)
-                                : 'Unavailable',
-                          ),
-                          if (!widget.deliveryChargeLoading &&
-                              !widget.servingArea &&
-                              widget.deliveryMessage != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  widget.deliveryMessage!,
-                                  style: const TextStyle(
-                                    color: RColors.red,
-                                    fontSize: 12,
-                                  ),
-                                ),
+                          if (bill != null) ...[
+                            _billRow('Item total', rupees(bill.itemTotal)),
+                            if (bill.discount > 0)
+                              _billRow(
+                                r.offerCode?.isNotEmpty == true
+                                    ? 'Discount (${r.offerCode})'
+                                    : 'Restaurant discount',
+                                '−${rupees(bill.discount)}',
+                                valueColor: RColors.red,
                               ),
+                            _billRow(
+                              'Delivery fee',
+                              bill.deliveryFee == 0
+                                  ? 'Free'
+                                  : rupees(bill.deliveryFee),
                             ),
-                          if (bill.packaging > 0)
-                            _billRow('Packaging', rupees(bill.packaging)),
-                          // _billRow('GST', rupees(bill.gst)),
-                          const Divider(height: 18),
-                          _billRow('To pay', rupees(bill.total), bold: true),
+                            if (bill.packaging > 0)
+                              _billRow('Packaging', rupees(bill.packaging)),
+                            const Divider(height: 18),
+                            _billRow('To pay', rupees(bill.total), bold: true),
+                            _billRow(
+                              'Includes GST (5%)',
+                              rupees(bill.gst),
+                              valueColor: RColors.muted,
+                            ),
+                          ] else if (widget.deliveryChargeLoading ||
+                              widget.quoteLoading)
+                            const Text('Calculating your total…')
+                          else if (widget.quoteError != null) ...[
+                            Text(
+                              widget.quoteError!,
+                              style: const TextStyle(color: RColors.red),
+                            ),
+                            TextButton(
+                              onPressed: widget.onRetryQuote,
+                              child: const Text('Retry'),
+                            ),
+                          ] else
+                            Text(
+                              widget.deliveryMessage ??
+                                  'Delivery is unavailable at this address.',
+                            ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    _card(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Deliver to ${widget.addressLabel}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              InkWell(
-                                onTap: widget.onChangeAddress,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(4),
-                                  child: Text(
-                                    'Change',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      color: RColors.green,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            widget.addressText,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: RColors.muted,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              PillChip(
-                                label: 'UPI / Card',
-                                selected: _payment == PaymentMethod.online,
-                                onTap: () => setState(
-                                  () => _payment = PaymentMethod.online,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              if (codAvailable)
-                                PillChip(
-                                  label: 'Cash on delivery',
-                                  selected: payment == PaymentMethod.cod,
-                                  onTap: () => setState(
-                                    () => _payment = PaymentMethod.cod,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Payment method',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        PillChip(
+                          label: 'UPI / Card',
+                          selected: payment == PaymentMethod.online,
+                          onTap: () =>
+                              setState(() => _payment = PaymentMethod.online),
+                        ),
+                        if (codAvailable)
+                          PillChip(
+                            label: 'Cash on delivery',
+                            selected: payment == PaymentMethod.cod,
+                            onTap: () =>
+                                setState(() => _payment = PaymentMethod.cod),
+                          ),
+                      ],
                     ),
                   ],
                 ),
               ),
               Container(
-                color: Colors.white,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: Color(0xFFEAEAE6))),
+                ),
                 padding: EdgeInsets.fromLTRB(
                   16,
                   12,
@@ -245,16 +206,14 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'One restaurant per order. Items from another restaurant start a new cart.',
-                      style: TextStyle(fontSize: 12, color: RColors.muted),
-                    ),
-                    const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
                       height: 52,
                       child: ElevatedButton(
-                        onPressed: _placing || !r.isOpen ||
+                        onPressed:
+                            _placing ||
+                                bill == null ||
+                                !r.isOpen ||
                                 widget.deliveryChargeLoading ||
                                 !widget.servingArea
                             ? null
@@ -277,7 +236,9 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
                               )
                             : Text(
                                 r.isOpen
-                                    ? 'Place order · ${rupees(bill.total)}'
+                                    ? bill == null
+                                          ? 'Place order'
+                                          : 'Place order · ${rupees(bill.total)}'
                                     : 'Restaurant is closed',
                                 style: const TextStyle(
                                   fontSize: 16,
@@ -296,51 +257,152 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
     );
   }
 
+  Widget _deliveryLocation() => Row(
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Delivery location',
+              style: TextStyle(color: RColors.muted),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.addressLabel,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              widget.addressText,
+              style: const TextStyle(color: RColors.muted, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(width: 12),
+      OutlinedButton(
+        onPressed: _placing ? null : widget.onChangeAddress,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: RColors.text,
+          side: const BorderSide(color: Color(0xFFE4E4DF)),
+          shape: const StadiumBorder(),
+        ),
+        child: const Text('Change location'),
+      ),
+    ],
+  );
+
   Widget _card({required Widget child}) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(18),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x14000000),
-          blurRadius: 8,
-          offset: Offset(0, 2),
-        ),
-      ],
+      color: _cardColor,
+      borderRadius: BorderRadius.circular(20),
     ),
     child: child,
   );
 
-  Widget _lineRow(RestaurantCart cart, CartLine line) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                line.item.name,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              Text(
-                '${rupees(line.item.price)} each',
-                style: const TextStyle(fontSize: 12, color: RColors.muted),
-              ),
-            ],
+  Widget _lineRow(RestaurantCart cart, CartLine line) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox.square(
+              dimension: 72,
+              child: line.item.imageUrl?.isNotEmpty == true
+                  ? FoodImage(
+                      url: line.item.imageUrl,
+                      label: '',
+                      color: const Color(0xFFE7EBE1),
+                    )
+                  : const ColoredBox(
+                      color: Color(0xFFE7EBE1),
+                      child: Icon(
+                        Icons.restaurant_rounded,
+                        color: RColors.darkGreen,
+                      ),
+                    ),
+            ),
           ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  line.item.name,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      rupees(line.unitPrice),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    QtyStepper(
+                      filled: false,
+                      qty: line.qty,
+                      onMinus: _placing ? null : () => cart.decrement(line),
+                      onPlus: _placing ? null : () => cart.increment(line),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      if (line.addons.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        _addonDetails(line),
+      ],
+    ],
+  );
+
+  Widget _addonDetails(CartLine line) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF6EE),
+      border: Border.all(color: const Color(0xFFF2DCCD)),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.add_circle_outline, size: 16, color: Color(0xFFB84411)),
+            SizedBox(width: 6),
+            Text(
+              'Selected add-ons',
+              style: TextStyle(
+                color: Color(0xFFB84411),
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
-        QtyStepper(
-          filled: false,
-          qty: line.qty,
-          onMinus: () => cart.decrement(line.item),
-          onPlus: () => cart.increment(line.item),
-        ),
+        const SizedBox(height: 6),
+        _billRow('Base price', rupees(line.item.price)),
+        for (final addon in line.addons)
+          _billRow(addon.name, '+${rupees(addon.price)}'),
+        const Divider(height: 14, color: Color(0xFFF2DCCD)),
+        _billRow('Per item with add-ons', rupees(line.unitPrice)),
       ],
     ),
   );
@@ -361,8 +423,9 @@ class _RestaurantCartScreenState extends State<RestaurantCartScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: style),
-          Text(value, style: style),
+          Expanded(child: Text(label, style: style)),
+          const SizedBox(width: 12),
+          Text(value, style: style, textAlign: TextAlign.right),
         ],
       ),
     );

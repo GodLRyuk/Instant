@@ -103,7 +103,9 @@ class PromoProductCard extends StatelessWidget {
                     right: 6,
                     child: Obx(
                       () => GestureDetector(
-                        onTap: () => wishlistController.toggle(product),
+                        onTap: wishlistController.isUpdating(product.id)
+                            ? null
+                            : () => wishlistController.toggle(product),
                         child: Container(
                           padding: EdgeInsets.all(screenWidth * 0.01),
                           decoration: const BoxDecoration(

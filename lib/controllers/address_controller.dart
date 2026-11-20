@@ -7,6 +7,7 @@ class AddressController extends GetxController {
   var addressList = <AddressModel>[].obs;
   var selectedAddress = Rxn<AddressModel>();
   var isLoading = false.obs;
+  final isSaving = false.obs;
 
   final ApiService _apiService = ApiService();
 
@@ -33,7 +34,7 @@ class AddressController extends GetxController {
     }
   }
 
-  Future<void> addNewAddress({
+  Future<bool> addNewAddress({
     required String fullAddress,
     required String city,
     required String state,
@@ -42,6 +43,8 @@ class AddressController extends GetxController {
     required String name,
     required String phone,
   }) async {
+    if (isSaving.value) return false;
+    isSaving.value = true;
     try {
       await _apiService.addAddress(
         fullAddress: fullAddress,
@@ -53,8 +56,14 @@ class AddressController extends GetxController {
         nearestLandmark: nearestLandmark,
       );
 
-      await fetchAddresses(); // refresh list
-    } catch (e) {}
+      await fetchAddresses();
+      return true;
+    } catch (e) {
+      LogService.e('Address save error', error: e);
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
   }
 
   /// 🔥 SELECT ADDRESS

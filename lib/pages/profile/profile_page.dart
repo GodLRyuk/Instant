@@ -295,7 +295,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             Icon(Icons.phone, color: Color(0xFF53D288)),
                             SizedBox(width: 10),
                             Text(
-                              "Support Mobile:  +91 8670853699",
+                              "Support Mobile:  +91 97496 44177",
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                           ],
@@ -308,7 +308,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             Icon(Icons.email, color: Color(0xFF53D288)),
                             SizedBox(width: 10),
                             Text(
-                              "Support Email:  support@instantdelivery.com",
+                              "Support Email:  instantdelivery2026@gmail.com",
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                           ],
@@ -321,7 +321,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             Icon(Icons.access_time, color: Color(0xFF53D288)),
                             SizedBox(width: 10),
                             Text(
-                              "Working Hours:  6:00 AM - 11:00 PM",
+                              "Working Hours:  7:00 AM - 11:00 PM",
                               style: TextStyle(fontWeight: FontWeight.bold),
                             ),
                           ],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:instant_delivery/controllers/payment_controller.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
+import 'package:instant_delivery/widgets/grocery_checkout_status.dart';
 
 class PaymentPage extends StatefulWidget {
   final double totalAmount;
@@ -35,11 +36,8 @@ class PaymentPage extends StatefulWidget {
 
 class _PaymentPageState extends State<PaymentPage> {
   String selectedPayment = "Cashfree";
-  final PaymentController paymentController = Get.put(PaymentController());
-
-  // Tracks whether processPayment() is currently in flight, so we can
-  // show a spinner and block duplicate taps on "Proceed to Pay".
-  final RxBool isProcessingPayment = false.obs;
+  final paymentController = PaymentController.instance;
+  final _paymentOptionTicks = Stream<void>.periodic(const Duration(seconds: 1));
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +51,7 @@ class _PaymentPageState extends State<PaymentPage> {
         showBackButton: true,
       ),
       backgroundColor: Colors.grey[100],
-      body: Column(
+      body: ListView(
         children: [
           /// 🧾 ORDER SUMMARY (small preview)
           Container(
@@ -87,29 +85,66 @@ class _PaymentPageState extends State<PaymentPage> {
               borderRadius: BorderRadius.circular(20),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   blurRadius: 10,
                 ),
               ],
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  "Payment Options",
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 15),
+            child: Obx(() {
+              final ready = paymentController.checkoutReady.value;
+              final loading = paymentController.isLoading.value;
+              final activeCheckout = paymentController.hasCheckout;
+              final expiry = paymentController.paymentExpiresAt.value;
 
-                _paymentCard(
-                  "Pay online with Cashfree (UPI, cards, net banking)",
-                  "Cashfree",
-                  Icons.account_balance_wallet,
-                ),
-                _paymentCard("Cash on Delivery", "COD", Icons.money),
-              ],
-            ),
+              return StreamBuilder<void>(
+                stream: _paymentOptionTicks,
+                builder: (context, _) {
+                  final reservationActive =
+                      activeCheckout &&
+                      (expiry == null || expiry.isAfter(DateTime.now()));
+                  final locked = !ready || loading || reservationActive;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Payment Options',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (reservationActive) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Cashfree is locked in while this checkout is active.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                      const SizedBox(height: 15),
+                      _paymentCard(
+                        'Pay online with Cashfree (UPI, cards, net banking)',
+                        'Cashfree',
+                        Icons.account_balance_wallet,
+                        selected:
+                            reservationActive || selectedPayment == 'Cashfree',
+                        enabled: !locked,
+                      ),
+                      _paymentCard(
+                        'Cash on Delivery',
+                        'COD',
+                        Icons.money,
+                        selected:
+                            !reservationActive && selectedPayment == 'COD',
+                        enabled: !locked,
+                      ),
+                    ],
+                  );
+                },
+              );
+            }),
           ),
+
+          const GroceryCheckoutStatus(),
 
           /// 🟢 PAY BUTTON
           Container(
@@ -123,36 +158,25 @@ class _PaymentPageState extends State<PaymentPage> {
                     backgroundColor: Colors.green,
                     disabledBackgroundColor: Colors.green.shade300,
                   ),
-                  onPressed: isProcessingPayment.value
+                  onPressed:
+                      !paymentController.checkoutReady.value ||
+                          paymentController.isLoading.value ||
+                          paymentController.hasCheckout
                       ? null
-                      : () async {
-                          isProcessingPayment.value = true;
-                          try {
-                            await paymentController.processPayment(
-                              items: widget.items,
-                              address: widget.address,
-                              totalAmount: widget.totalAmount,
-                              paymentMethod: selectedPayment,
-                              couponCode: widget.couponCode,
-                              currentLat: widget.currentLat,
-                              currentLng: widget.currentLng,
-                              // ✅ add these
-                              deliveryType: widget.deliveryType,
-                              scheduledDate: widget.scheduledDate,
-                              scheduledSlotStart: widget.scheduledSlotStart,
-                              scheduledSlotEnd: widget.scheduledSlotEnd,
-                            );
-                          } finally {
-                            // Always clear the loading state, whether the
-                            // payment succeeded, failed, or threw — and
-                            // whether or not this page is still mounted
-                            // (e.g. if processPayment navigated away).
-                            if (mounted) {
-                              isProcessingPayment.value = false;
-                            }
-                          }
-                        },
-                  child: isProcessingPayment.value
+                      : () => paymentController.processPayment(
+                          items: widget.items,
+                          address: widget.address,
+                          totalAmount: widget.totalAmount,
+                          paymentMethod: selectedPayment,
+                          couponCode: widget.couponCode,
+                          currentLat: widget.currentLat,
+                          currentLng: widget.currentLng,
+                          deliveryType: widget.deliveryType,
+                          scheduledDate: widget.scheduledDate,
+                          scheduledSlotStart: widget.scheduledSlotStart,
+                          scheduledSlotEnd: widget.scheduledSlotEnd,
+                        ),
+                  child: paymentController.isLoading.value
                       ? const SizedBox(
                           width: 22,
                           height: 22,
@@ -174,29 +198,54 @@ class _PaymentPageState extends State<PaymentPage> {
     );
   }
 
-  /// 🔹 PAYMENT CARD
-  Widget _paymentCard(String title, String value, IconData icon) {
-    bool isSelected = selectedPayment == value;
+  Widget _paymentCard(
+    String title,
+    String value,
+    IconData icon, {
+    required bool selected,
+    required bool enabled,
+  }) {
+    final foreground = enabled || selected
+        ? Colors.green
+        : Colors.grey.shade600;
 
-    return GestureDetector(
-      onTap: () => setState(() => selectedPayment = value),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.green.shade50 : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? Colors.green : Colors.grey.shade300,
+    return Semantics(
+      selected: selected,
+      enabled: enabled,
+      button: true,
+      child: GestureDetector(
+        onTap: enabled ? () => setState(() => selectedPayment = value) : null,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.green.shade50
+                : (enabled ? Colors.white : Colors.grey.shade100),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? Colors.green : Colors.grey.shade300,
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: Colors.green),
-            const SizedBox(width: 10),
-            Expanded(child: Text(title)),
-            if (isSelected) const Icon(Icons.check_circle, color: Colors.green),
-          ],
+          child: Row(
+            children: [
+              Icon(icon, color: foreground),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: enabled || selected
+                      ? null
+                      : TextStyle(color: foreground),
+                ),
+              ),
+              if (selected)
+                Icon(
+                  enabled ? Icons.check_circle : Icons.lock_outline,
+                  color: foreground,
+                ),
+            ],
+          ),
         ),
       ),
     );

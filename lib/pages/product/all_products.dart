@@ -185,6 +185,23 @@ class _AllProductsPageState extends State<AllProductsPage> {
 
   // ── Category loading (re-establishes _baseProducts, then re-applies
   // whatever facet filters are currently selected — e.g. Price) ─────
+  final _categoryInProgress = false.obs;
+
+  Future<void> _selectCategory(
+    String id,
+    Map<String, Set<String>> filters,
+  ) async {
+    if (_categoryInProgress.value) return;
+    _categoryInProgress.value = true;
+    try {
+      selectedCategoryId.value = id;
+      selectedFilterValues.value = filters;
+      await _loadCategoryProducts(id);
+    } finally {
+      _categoryInProgress.value = false;
+    }
+  }
+
   Future<void> _loadCategoryProducts(
     String id, {
     bool forceRefresh = false,
@@ -388,7 +405,9 @@ class _AllProductsPageState extends State<AllProductsPage> {
               IconButton(
                 tooltip: "Search",
                 icon: const Icon(Icons.search_rounded, color: _kPrimary),
-                onPressed: () => _searchProducts(searchController.text),
+                onPressed: _isSearching.value
+                    ? null
+                    : () => _searchProducts(searchController.text),
               ),
             ],
           ),
@@ -492,7 +511,7 @@ class _AllProductsPageState extends State<AllProductsPage> {
                   : "Filters",
               icon: Icons.tune_rounded,
               isSelected: _activeFilterCount > 0,
-              onTap: _openFilterSheet,
+              onTap: _categoryInProgress.value ? null : _openFilterSheet,
             ),
 
             // Divider between the Filters chip and categories
@@ -508,24 +527,22 @@ class _AllProductsPageState extends State<AllProductsPage> {
               return _filterChip(
                 label: cat['name']!,
                 isSelected: isSelected,
-                onTap: () async {
-                  selectedCategoryId.value = cat['id']!;
-
-                  // The chip is now the source of truth for category —
-                  // keep the Filters-sheet Categories selection in sync
-                  // so the sheet doesn't show a stale radio pick.
-                  final updated = Map<String, Set<String>>.from(
-                    selectedFilterValues,
-                  );
-                  if (cat['id'] == "all") {
-                    updated.remove("Categories");
-                  } else {
-                    updated["Categories"] = {cat['id']!};
-                  }
-                  selectedFilterValues.value = updated;
-
-                  await _loadCategoryProducts(cat['id']!);
-                },
+                onTap: _categoryInProgress.value
+                    ? null
+                    : () async {
+                        // The chip is now the source of truth for category —
+                        // keep the Filters-sheet Categories selection in sync
+                        // so the sheet doesn't show a stale radio pick.
+                        final updated = Map<String, Set<String>>.from(
+                          selectedFilterValues,
+                        );
+                        if (cat['id'] == "all") {
+                          updated.remove("Categories");
+                        } else {
+                          updated["Categories"] = {cat['id']!};
+                        }
+                        await _selectCategory(cat['id']!, updated);
+                      },
               );
             }),
           ],
@@ -539,7 +556,7 @@ class _AllProductsPageState extends State<AllProductsPage> {
     required String label,
     IconData? icon,
     bool isSelected = false,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
@@ -622,11 +639,9 @@ class _AllProductsPageState extends State<AllProductsPage> {
               ),
               const SizedBox(height: 16),
               OutlinedButton(
-                onPressed: () async {
-                  selectedFilterValues.value = {};
-                  selectedCategoryId.value = "all";
-                  await _loadCategoryProducts("all");
-                },
+                onPressed: _categoryInProgress.value
+                    ? null
+                    : () => _selectCategory("all", {}),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: _kPrimary),
                   shape: RoundedRectangleBorder(
@@ -674,18 +689,12 @@ class _AllProductsPageState extends State<AllProductsPage> {
       ),
     );
 
-    if (result == null) return;
-
-    selectedFilterValues.value = result;
-
-    // Each group is radio-style now (max 1 value), so Categories is
-    // just 0 or 1 pick. Reuse the real fetch path instead of a local
-    // (and easily-mismatched) client-side facet match.
-    final catSel = result["Categories"] ?? {};
-    final newCategoryId = catSel.isEmpty ? "all" : catSel.first;
-    selectedCategoryId.value = newCategoryId;
-
-    await _loadCategoryProducts(newCategoryId);
+    if (!mounted || result == null) return;
+    final categories = result["Categories"] ?? {};
+    await _selectCategory(
+      categories.isEmpty ? "all" : categories.first,
+      result,
+    );
   }
 }
 

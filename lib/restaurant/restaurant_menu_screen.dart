@@ -23,21 +23,58 @@ class RestaurantMenuScreen extends StatefulWidget {
 }
 
 class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
-  String _category = 'All';
+  final TextEditingController _searchController = TextEditingController();
+  String _selectedCategory = 'All';
+  String _searchQuery = '';
 
   Restaurant get _r => widget.restaurant;
 
-  List<String> get _categories => [
-    'All',
-    ...{for (final i in widget.items) i.category},
-  ];
+  Map<String, List<MenuItem>> get _menuByCategory {
+    final groups = <String, List<MenuItem>>{};
+    for (final item in widget.items) {
+      final category = item.category.trim().isEmpty
+          ? 'Other'
+          : item.category.trim();
+      groups.putIfAbsent(category, () => <MenuItem>[]).add(item);
+    }
+    return groups;
+  }
 
-  List<MenuItem> get _visible => widget.items
-      .where((i) => _category == 'All' || i.category == _category)
-      .toList();
+  List<String> get _categories => ['All', ..._menuByCategory.keys];
+
+  Map<String, List<MenuItem>> get _visibleMenuByCategory {
+    final groups = _menuByCategory;
+    final query = _searchQuery.trim().toLowerCase();
+    return {
+      for (final entry in groups.entries)
+        if (_selectedCategory == 'All' || entry.key == _selectedCategory)
+          if (entry.value.any((item) => _matchesSearch(item, query)))
+            entry.key: entry.value
+                .where((item) => _matchesSearch(item, query))
+                .toList(),
+    };
+  }
+
+  bool _matchesSearch(MenuItem item, String query) {
+    if (query.isEmpty) return true;
+    return item.name.toLowerCase().contains(query) ||
+        item.description.toLowerCase().contains(query) ||
+        item.category.toLowerCase().contains(query);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   Future<void> _add(MenuItem item) async {
     if (!_r.isOpen || !item.isAvailable) return;
+    final hasAddons = item.addonGroups.isNotEmpty;
+    final addons = !hasAddons
+        ? const <MenuAddonOption>[]
+        : await _chooseAddons(item);
+    if (!mounted || addons == null) return;
     final cart = widget.cart;
     if (!cart.isEmpty && cart.restaurant?.id != _r.id) {
       final ok = await showDialog<bool>(
@@ -60,9 +97,188 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
           ],
         ),
       );
-      if (ok != true) return;
+      if (!mounted || ok != true) return;
     }
-    cart.add(_r, item);
+    cart.add(_r, item, addons: addons);
+    if (hasAddons) widget.onViewCart();
+  }
+
+  Future<List<MenuAddonOption>?> _chooseAddons(MenuItem item) {
+    const accent = Color(0xFFB84411);
+    const surface = Color(0xFFFFFBF5);
+    final selected = <MenuAddonOption>{};
+    int countSelected(MenuAddonGroup group) =>
+        group.options.where(selected.contains).length;
+
+    return showModalBottomSheet<List<MenuAddonOption>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) {
+          final canContinue = item.addonGroups.every(
+            (group) => countSelected(group) >= group.minSelections,
+          );
+          final total = selected.fold<double>(
+            item.price,
+            (sum, option) => sum + option.price,
+          );
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.name,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(
+                                  color: RColors.darkGreen,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          rupees(item.price),
+                          style: const TextStyle(
+                            color: RColors.darkGreen,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final group in item.addonGroups) ...[
+                              const Divider(
+                                color: Color(0xFFEDE3D8),
+                                height: 20,
+                              ),
+                              Text(
+                                group.name,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                              if (group.minSelections > 0)
+                                Text(
+                                  group.minSelections == group.maxSelections
+                                      ? 'Select ${group.minSelections}'
+                                      : 'Select at least ${group.minSelections}',
+                                )
+                              else if (group.maxSelections != null)
+                                Text(
+                                  'Optional · Select up to ${group.maxSelections}',
+                                ),
+                              for (final option in group.options)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: CheckboxListTile(
+                                    controlAffinity:
+                                        ListTileControlAffinity.leading,
+                                    activeColor: accent,
+                                    contentPadding: const EdgeInsets.only(
+                                      right: 14,
+                                    ),
+                                    title: Text(option.name),
+                                    secondary: Text(
+                                      '+${rupees(option.price)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      side: BorderSide(
+                                        color: selected.contains(option)
+                                            ? const Color(0xFFE6AC93)
+                                            : const Color(0xFFEDE3D8),
+                                      ),
+                                    ),
+                                    tileColor: Colors.white,
+                                    selectedTileColor: const Color(0xFFFFEFE5),
+                                    selected: selected.contains(option),
+                                    value: selected.contains(option),
+                                    onChanged:
+                                        selected.contains(option) ||
+                                            group.maxSelections == null ||
+                                            group.maxSelections == 1 ||
+                                            countSelected(group) <
+                                                group.maxSelections!
+                                        ? (checked) => setState(() {
+                                            if (checked != true) {
+                                              selected.remove(option);
+                                              return;
+                                            }
+                                            if (group.maxSelections == 1) {
+                                              selected.removeAll(group.options);
+                                            }
+                                            selected.add(option);
+                                          })
+                                        : null,
+                                  ),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(52),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: canContinue
+                          ? () => Navigator.pop(context, selected.toList())
+                          : null,
+                      child: Row(
+                        children: [
+                          const Expanded(child: Text('Add to cart')),
+                          const SizedBox(width: 12),
+                          Text(rupees(total)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -102,28 +318,9 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
             child: Column(
               children: [
                 _buildInfoCard(),
-
                 _buildCategoryChips(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                  child: Column(
-                    children: [
-                      for (final item in _visible)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _DishCard(
-                            item: item,
-                            qty: widget.cart.restaurant?.id == _r.id
-                                ? widget.cart.qtyOf(item.id)
-                                : 0,
-                            enabled: _r.isOpen && item.isAvailable,
-                            cart: widget.cart,
-                            onAdd: () => _add(item),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                _buildSearchField(),
+                _buildMenuSections(),
               ],
             ),
           ),
@@ -195,24 +392,154 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
     );
   }
 
+  Widget _buildMenuSections() {
+    final groups = _visibleMenuByCategory.entries.toList();
+    if (groups.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          _searchQuery.trim().isEmpty
+              ? 'No dishes are available in this category.'
+              : 'No food found for “${_searchQuery.trim()}”.',
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final group in groups) ...[
+            Container(
+              margin: const EdgeInsets.only(top: 14, bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEAF5E9),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFD7EAD5)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.restaurant_menu_rounded,
+                      color: RColors.darkGreen,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      group.key,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: RColors.darkGreen,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${group.value.length} ${group.value.length == 1 ? 'item' : 'items'}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: RColors.darkGreen,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final item in group.value)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _DishCard(
+                  item: item,
+                  qty: widget.cart.restaurant?.id == _r.id
+                      ? widget.cart.plainLine(item.id)?.qty ?? 0
+                      : 0,
+                  enabled: _r.isOpen && item.isAvailable,
+                  cart: widget.cart,
+                  onAdd: () => _add(item),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildCategoryChips() {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.only(top: 14, bottom: 4),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            for (final c in _categories)
+            for (final category in _categories)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: PillChip(
-                  label: c,
-                  selected: c == _category,
-                  onTap: () => setState(() => _category = c),
+                  label: category,
+                  selected: _selectedCategory == category,
+                  onTap: () => setState(() => _selectedCategory = category),
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchField() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: TextField(
+        controller: _searchController,
+        textInputAction: TextInputAction.search,
+        onChanged: (value) => setState(() => _searchQuery = value),
+        decoration: InputDecoration(
+          hintText: 'Search food or dishes',
+          hintStyle: const TextStyle(color: RColors.muted, fontSize: 14),
+          prefixIcon: const Icon(Icons.search_rounded, color: RColors.green),
+          suffixIcon: _searchQuery.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                  icon: const Icon(Icons.close_rounded),
+                ),
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(vertical: 14),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: Color(0xFFE3E8E3)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: RColors.green, width: 1.5),
+          ),
         ),
       ),
     );
@@ -243,7 +570,7 @@ class _RestaurantMenuScreenState extends State<RestaurantMenuScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '$n ${n == 1 ? 'item' : 'items'} · ${rupees(cart.bill.itemTotal)}',
+                          '$n ${n == 1 ? 'item' : 'items'} · ${rupees(cart.itemSubtotal)}',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -390,7 +717,7 @@ class _DishCard extends StatelessWidget {
                       right: 0,
                       bottom: 6,
                       child: Center(
-                        child: qty == 0
+                        child: qty == 0 || item.addonGroups.isNotEmpty
                             ? Material(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(10),
@@ -417,8 +744,11 @@ class _DishCard extends StatelessWidget {
                               )
                             : QtyStepper(
                                 qty: qty,
-                                onMinus: () => cart.decrement(item),
-                                onPlus: () => cart.increment(item),
+                                onMinus: () {
+                                  final line = cart.plainLine(item.id);
+                                  if (line != null) cart.decrement(line);
+                                },
+                                onPlus: onAdd,
                               ),
                       ),
                     ),

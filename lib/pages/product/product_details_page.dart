@@ -467,44 +467,50 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                       child: Obx(() {
                         final added = isInCart(product.id);
                         final outOfStock = (product.stock ?? 0) == 0;
-                        final isLoading = isAddingToCart.value;
+                        final isLoading =
+                            isAddingToCart.value ||
+                            cartController.isMutating.value;
 
                         return GestureDetector(
-                          onTap: () async {
-                            if (outOfStock || isLoading) {
-                              // do nothing if out of stock or a request
-                              // is already in flight
-                              return;
-                            }
+                          onTap: outOfStock || isLoading
+                              ? null
+                              : () async {
+                                  if (isAddingToCart.value ||
+                                      cartController.isMutating.value) {
+                                    // do nothing if out of stock or a request
+                                    // is already in flight
+                                    return;
+                                  }
 
-                            if (authController.isGuest.value) {
-                              _showLoginRequired();
-                              return;
-                            }
+                                  if (authController.isGuest.value) {
+                                    _showLoginRequired();
+                                    return;
+                                  }
 
-                            if (added) {
-                              Get.to(() => CartPage());
-                            } else {
-                              isAddingToCart.value = true;
-                              try {
-                                // ✅ Only update button state and cart if API returns 200
-                                final success = await cartController.addToCart(
-                                  product.id,
-                                  quantity.value,
-                                );
-                                if (success) {
-                                  await cartController
-                                      .fetchCart(); // refresh cart list so isInCart() becomes true
-                                }
-                                // If success == false: snackbar already shown by controller,
-                                // button stays green "Add to Cart", no state change.
-                              } finally {
-                                // Always clear the loading state, whether
-                                // the call succeeded, failed, or threw.
-                                isAddingToCart.value = false;
-                              }
-                            }
-                          },
+                                  if (added) {
+                                    Get.to(() => CartPage());
+                                  } else {
+                                    isAddingToCart.value = true;
+                                    try {
+                                      // ✅ Only update button state and cart if API returns 200
+                                      final success = await cartController
+                                          .addToCart(
+                                            product.id,
+                                            quantity.value,
+                                          );
+                                      if (success) {
+                                        await cartController
+                                            .fetchCart(); // refresh cart list so isInCart() becomes true
+                                      }
+                                      // If success == false: snackbar already shown by controller,
+                                      // button stays green "Add to Cart", no state change.
+                                    } finally {
+                                      // Always clear the loading state, whether
+                                      // the call succeeded, failed, or threw.
+                                      isAddingToCart.value = false;
+                                    }
+                                  }
+                                },
                           child: Container(
                             height: 50,
                             decoration: BoxDecoration(
@@ -552,7 +558,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         final isLoading = isBuyNowLoading.value;
 
                         return GestureDetector(
-                          onTap: outOfStock
+                          onTap: outOfStock || isLoading
                               ? null
                               : () async {
                                   if (authController.isGuest.value) {
@@ -560,7 +566,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                                     return;
                                   }
 
-                                  if (isLoading) {
+                                  if (isBuyNowLoading.value) {
                                     // already preparing — ignore extra taps
                                     return;
                                   }
@@ -572,7 +578,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                                   } finally {
                                     isBuyNowLoading.value = false;
                                   }
-                                  _showBuyNowSheet(product);
+                                  if (mounted) _showBuyNowSheet(product);
                                 },
                           child: Container(
                             height: 50,
@@ -738,7 +744,9 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
             right: 4,
             child: Obx(
               () => GestureDetector(
-                onTap: () => wishlistController.toggle(product),
+                onTap: wishlistController.isUpdating(product.id)
+                    ? null
+                    : () => wishlistController.toggle(product),
                 child: Container(
                   width: 40,
                   height: 40,
@@ -1545,11 +1553,14 @@ class _WriteReviewSheetState extends State<_WriteReviewSheet> {
                 child: ElevatedButton(
                   onPressed: canSubmit
                       ? () async {
+                          if (widget.controller.isSubmittingReview.value)
+                            return;
                           final success = await widget.controller.submitReview(
                             widget.productId,
                             _rating,
                             _commentController.text.trim(),
                           );
+                          if (!context.mounted) return;
                           if (success) {
                             Navigator.pop(context);
                             AppSnackbar.show(

@@ -235,32 +235,36 @@ class _BundleCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // ── Full-width ADD button ────────────────
-                GestureDetector(
-                  onTap: () async {
-                    await controller.addBundleToCart(bundle);
-                    Get.to(() => const CartPage());
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: Colors.green.shade600,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: Colors.green.shade600,
-                        width: 1.2,
+                Obx(() {
+                  final adding = controller.isAdding.value;
+                  return GestureDetector(
+                    onTap: adding
+                        ? null
+                        : () async {
+                            if (await controller.addBundleToCart(bundle)) {
+                              Get.to(() => const CartPage());
+                            }
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: adding
+                            ? Colors.green.shade300
+                            : Colors.green.shade600,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        adding ? 'Adding…' : 'ADD',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
-                    child: const Text(
-                      "ADD",
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
+                  );
+                }),
                 const SizedBox(height: 6),
                 Text(
                   bundle.name,

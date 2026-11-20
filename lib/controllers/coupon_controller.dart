@@ -18,6 +18,7 @@ class CouponController extends GetxController {
     required String code,
     required double orderTotal,
   }) async {
+    if (isLoading.value) return;
     if (code.trim().isEmpty) {
       couponMessage.value = 'Please enter a coupon code.';
       return;

@@ -171,6 +171,27 @@ class _HomePageState extends State<HomePage> {
     productController.loadMoreProducts();
   }
 
+  final _searchInProgress = false.obs;
+  bool _categoryInProgress = false;
+
+  Future<void> _openSearchResults(String query) async {
+    final search = query.trim();
+    if (search.isEmpty || _searchInProgress.value) return;
+    _searchInProgress.value = true;
+    try {
+      await searchControllerX.filterBySearch(search);
+      if (!mounted) return;
+      Get.to(
+        () => AllProductsPage(
+          initialProducts: searchControllerX.productList.toList(),
+          pageTitle: 'Search results',
+        ),
+      );
+    } finally {
+      _searchInProgress.value = false;
+    }
+  }
+
   Future<void> _loadInitialHomeSections() async {
     try {
       await Future.wait<void>([
@@ -509,47 +530,25 @@ class _HomePageState extends State<HomePage> {
                               textInputAction: TextInputAction.search,
 
                               // 👇 Keep enter key search
-                              onSubmitted: (value) async {
-                                await searchControllerX.filterBySearch(value);
-
-                                Get.to(
-                                  () => AllProductsPage(
-                                    initialProducts: searchControllerX
-                                        .productList
-                                        .toList(),
-                                    pageTitle: 'Search results',
-                                  ),
-                                );
-                              },
+                              onSubmitted: _openSearchResults,
 
                               decoration: InputDecoration(
                                 hintText: "Search products...",
                                 border: InputBorder.none,
 
                                 // 👇 ADD THIS (right side search icon)
-                                suffixIcon: IconButton(
-                                  icon: const Icon(
-                                    Icons.search,
-                                    color: Colors.orange,
+                                suffixIcon: Obx(
+                                  () => IconButton(
+                                    icon: const Icon(
+                                      Icons.search,
+                                      color: Colors.orange,
+                                    ),
+                                    onPressed: _searchInProgress.value
+                                        ? null
+                                        : () => _openSearchResults(
+                                            searchController.text,
+                                          ),
                                   ),
-                                  onPressed: () async {
-                                    final value = searchController.text.trim();
-
-                                    if (value.isNotEmpty) {
-                                      await searchControllerX.filterBySearch(
-                                        value,
-                                      );
-
-                                      Get.to(
-                                        () => AllProductsPage(
-                                          initialProducts: searchControllerX
-                                              .productList
-                                              .toList(),
-                                          pageTitle: 'Search results',
-                                        ),
-                                      );
-                                    }
-                                  },
                                 ),
                               ),
                             ),
@@ -586,20 +585,31 @@ class _HomePageState extends State<HomePage> {
                       final category = categoryController.categoryList[index];
 
                       return GestureDetector(
-                        onTap: () async {
-                          // optional: show loading overlay while fetching all
-                          await Future.wait([
-                            productController.fetchProductsByCategory(
-                              category.id.toString(),
-                            ),
-                            newArrivalController.fetchNewArrivalsByCategory(
-                              category.id.toString(),
-                            ),
-                            recommendedController.fetchRecommendedByCategory(
-                              category.id.toString(),
-                            ),
-                          ]);
-                        },
+                        onTap: _categoryInProgress
+                            ? null
+                            : () async {
+                                if (_categoryInProgress) return;
+                                setState(() => _categoryInProgress = true);
+                                try {
+                                  await Future.wait([
+                                    productController.fetchProductsByCategory(
+                                      category.id.toString(),
+                                    ),
+                                    newArrivalController
+                                        .fetchNewArrivalsByCategory(
+                                          category.id.toString(),
+                                        ),
+                                    recommendedController
+                                        .fetchRecommendedByCategory(
+                                          category.id.toString(),
+                                        ),
+                                  ]);
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _categoryInProgress = false);
+                                  }
+                                }
+                              },
                         child: Container(
                           width: width * 0.2,
                           margin: EdgeInsets.only(left: width * 0.02),

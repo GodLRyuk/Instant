@@ -19,6 +19,7 @@ class PassPaymentController extends GetxController {
     required String planType,
     required double amount,
   }) async {
+    if (isLoading.value) return;
     try {
       isLoading.value = true;
 

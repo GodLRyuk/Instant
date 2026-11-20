@@ -7,11 +7,11 @@ class OrderController extends GetxController {
   var isLoading = false.obs;
   var orderList = [].obs;
 
-@override
-void onInit() {
-  super.onInit();
-  Future.microtask(() => fetchOrders());
-}
+  @override
+  void onInit() {
+    super.onInit();
+    Future.microtask(() => fetchOrders());
+  }
 
   Future<void> createOrder({
     required List items,
@@ -29,6 +29,7 @@ void onInit() {
   }
 
   Future<void> fetchOrders() async {
+    if (isLoading.value) return;
     try {
       isLoading.value = true;
 

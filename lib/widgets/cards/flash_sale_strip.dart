@@ -245,8 +245,14 @@ class _FlashSaleStripState extends State<FlashSaleStrip> {
                                   right: 6,
                                   child: Obx(
                                     () => GestureDetector(
-                                      onTap: () =>
-                                          wishlistController.toggle(product),
+                                      onTap:
+                                          wishlistController.isUpdating(
+                                            product.id,
+                                          )
+                                          ? null
+                                          : () => wishlistController.toggle(
+                                              product,
+                                            ),
                                       child: Container(
                                         padding: const EdgeInsets.all(4),
                                         decoration: const BoxDecoration(

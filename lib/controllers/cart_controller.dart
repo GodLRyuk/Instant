@@ -12,11 +12,14 @@ class CartController extends GetxController {
   var cart = Rxn<Cart>();
   var cartItems = [].obs;
   var isUpdating = false.obs;
+  final isMutating = false.obs;
   final ApiService _apiService = ApiService();
 
   /// Add product to cart.
   /// Returns [true] on success (HTTP 200), [false] on any failure.
   Future<bool> addToCart(int productId, int quantity) async {
+    if (isMutating.value) return false;
+    isMutating.value = true;
     isLoading.value = true;
     try {
       final data = await _apiService.addToCart(productId, quantity);
@@ -72,6 +75,7 @@ class CartController extends GetxController {
       return false; // ❌ exception
     } finally {
       isLoading.value = false;
+      isMutating.value = false;
     }
   }
 
@@ -87,6 +91,8 @@ class CartController extends GetxController {
   }
 
   Future<bool> removeFromCart(int productId) async {
+    if (isMutating.value) return false;
+    isMutating.value = true;
     try {
       await ApiService().removeCartItems(productId);
       cartItems.removeWhere((item) => item.product_id == productId);
@@ -94,10 +100,14 @@ class CartController extends GetxController {
       return true;
     } catch (e) {
       return false;
+    } finally {
+      isMutating.value = false;
     }
   }
 
   Future<bool> updateQuantity(int productId, int quantity) async {
+    if (isMutating.value) return false;
+    isMutating.value = true;
     try {
       isUpdating.value = true;
       final response = await ApiService().UpdateCartItems(productId, quantity);
@@ -114,6 +124,7 @@ class CartController extends GetxController {
       return false;
     } finally {
       isUpdating.value = false;
+      isMutating.value = false;
     }
   }
 }

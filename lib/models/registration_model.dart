@@ -39,13 +39,19 @@ class RegisterModel {
 class RegisterResponseModel {
   final String message;
   final String email;
+  final String phone;
 
-  RegisterResponseModel({required this.message, required this.email});
+  RegisterResponseModel({
+    required this.message,
+    required this.email,
+    required this.phone,
+  });
 
   factory RegisterResponseModel.fromJson(Map<String, dynamic> json) {
     return RegisterResponseModel(
       message: json['message'],
       email: json['email'],
+      phone: json['phone'],
     );
   }
 }

@@ -141,6 +141,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                   color: Colors.black,
                   isLoading: isLoading,
                   onPressed: () async {
+                    if (isLoading) return;
                     setState(() => isLoading = true);
 
                     try {
@@ -174,7 +175,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     } catch (e) {
                       AppSnackbar.show("Error", e.toString());
                     } finally {
-                      setState(() => isLoading = false);
+                      if (mounted) setState(() => isLoading = false);
                     }
                   },
                 ),

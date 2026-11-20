@@ -415,6 +415,7 @@ class ProductController extends GetxController {
   }
 
   Future<bool> submitReview(int productId, int rating, String comment) async {
+    if (isSubmittingReview.value) return false;
     isSubmittingReview.value = true;
     try {
       final result = await ApiService().submitReview(

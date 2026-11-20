@@ -116,9 +116,16 @@ class WishlistPage extends StatelessWidget {
                     ),
                   ),
                   // Remove button
-                  IconButton(
-                    icon: Icon(Icons.favorite, color: Color(0xFFE0386A)),
-                    onPressed: () => wishlistController.toggle(product),
+                  Obx(
+                    () => IconButton(
+                      icon: const Icon(
+                        Icons.favorite,
+                        color: Color(0xFFE0386A),
+                      ),
+                      onPressed: wishlistController.isUpdating(product.id)
+                          ? null
+                          : () => wishlistController.toggle(product),
+                    ),
                   ),
                 ],
               ),

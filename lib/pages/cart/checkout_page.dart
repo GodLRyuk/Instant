@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -136,8 +138,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
       final data = res['data'];
       if (res['statusCode'] != 200 || !_isOrderDeliverable(data)) {
-        feeError.value = _deliveryValidationMessage(data);
-        estimatedDeliveryFee.value = 0.0;
+        await _showDeliveryValidationError(data, requestId);
         return false;
       }
 
@@ -148,9 +149,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
       isAddressValidationComplete.value = true;
       return true;
     } catch (error) {
-      if (requestId != _deliveryValidationRequest) return false;
-      feeError.value = _deliveryValidationMessage(error);
-      estimatedDeliveryFee.value = 0.0;
+      final data = error is DioException
+          ? checkoutClientErrorData(error)
+          : null;
+      await _showDeliveryValidationError(data, requestId);
       return false;
     } finally {
       if (requestId == _deliveryValidationRequest) {
@@ -179,22 +181,16 @@ class _CheckoutPageState extends State<CheckoutPage> {
     return true;
   }
 
-  String _deliveryValidationMessage(dynamic data) {
-    if (data is Map) {
-      for (final key in ['message', 'error', 'detail', 'non_field_errors']) {
-        final value = data[key];
-        if (value is List && value.isNotEmpty) return value.first.toString();
-        if (value != null && value.toString().isNotEmpty) {
-          return value.toString();
-        }
-      }
-      if (data.isNotEmpty) {
-        final value = data.values.first;
-        if (value is List && value.isNotEmpty) return value.first.toString();
-        return value.toString();
-      }
-    }
-    return 'Delivery is unavailable for the selected address or cart items.';
+  Future<void> _showDeliveryValidationError(dynamic data, int requestId) async {
+    if (!mounted || requestId != _deliveryValidationRequest) return;
+    final stockUnavailable = await refreshCartAfterStockError(data);
+    if (!mounted || requestId != _deliveryValidationRequest) return;
+    estimatedDeliveryFee.value = 0.0;
+    feeError.value =
+        checkoutApiMessage(data) ??
+        (stockUnavailable
+            ? 'An item is no longer available. Review your cart.'
+            : 'Delivery is unavailable for the selected address or cart items.');
   }
 
   @override
@@ -695,6 +691,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               return;
                             }
 
+                            if (isConfirmingOrder.value) return;
                             isConfirmingOrder.value = true;
                             try {
                               final isDeliverable = await _fetchDeliveryFee();
@@ -1108,26 +1105,39 @@ class _CheckoutPageState extends State<CheckoutPage> {
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                  ),
-                  onPressed: () async {
-                    await addressController.addNewAddress(
-                      fullAddress: fullAddressCtrl.text,
-                      name: nameCtrl.text,
-                      phone: phoneCtrl.text,
-                      city: cityCtrl.text,
-                      state: stateCtrl.text,
-                      pincode: pincodeCtrl.text,
-                      nearestLandmark: nearestLandmarkCtrl.text,
-                    );
-                    Get.back();
-                    await addressController.fetchAddresses();
-                  },
-                  child: const Text(
-                    "Save Address",
-                    style: TextStyle(color: Colors.white),
+                child: Obx(
+                  () => ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green,
+                    ),
+                    onPressed: addressController.isSaving.value
+                        ? null
+                        : () async {
+                            if (addressController.isSaving.value) return;
+                            final saved = await addressController.addNewAddress(
+                              fullAddress: fullAddressCtrl.text,
+                              name: nameCtrl.text,
+                              phone: phoneCtrl.text,
+                              city: cityCtrl.text,
+                              state: stateCtrl.text,
+                              pincode: pincodeCtrl.text,
+                              nearestLandmark: nearestLandmarkCtrl.text,
+                            );
+                            if (saved) {
+                              if (Get.isBottomSheetOpen == true) Get.back();
+                            } else {
+                              AppSnackbar.show(
+                                'Address not saved',
+                                'Please check your address and try again.',
+                              );
+                            }
+                          },
+                    child: Text(
+                      addressController.isSaving.value
+                          ? "Saving…"
+                          : "Save Address",
+                      style: TextStyle(color: Colors.white),
+                    ),
                   ),
                 ),
               ),

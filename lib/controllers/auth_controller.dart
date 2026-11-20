@@ -28,9 +28,17 @@ class AuthController extends GetxController {
   final SecureStorage _secureStorage = SecureStorage();
 
   Future<void> login(String email, String password) async {
+    if (isLoading.value) return;
     isLoading.value = true;
+    try {
+      await _login(email, password);
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  Future<void> _login(String email, String password) async {
     final result = await _apiService.login(email, password);
-    isLoading.value = false;
     if (result.containsKey('error')) {
       AppSnackbar.show(
         'Login Failed',

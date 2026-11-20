@@ -16,6 +16,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final AuthController authController = AuthController.instance;
   final SecureStorage _secureStorage = SecureStorage();
+  bool _biometricInProgress = false;
   late final Future<bool> _showBiometricLogin = _canUseBiometricLogin();
 
   final TextEditingController userNameController = TextEditingController();
@@ -25,7 +26,10 @@ class _LoginPageState extends State<LoginPage> {
   Future<bool> _canUseBiometricLogin() async {
     final email = await _secureStorage.read('saved_email');
     final password = await _secureStorage.read('saved_password');
-    if (email == null || email.isEmpty || password == null || password.isEmpty) {
+    if (email == null ||
+        email.isEmpty ||
+        password == null ||
+        password.isEmpty) {
       return false;
     }
     return BiometricService().isAvailable();
@@ -209,29 +213,45 @@ class _LoginPageState extends State<LoginPage> {
                                     size: 50,
                                     color: Colors.white,
                                   ),
-                                  onPressed: () async {
-                                    final email = await _secureStorage.read(
-                                      'saved_email',
-                                    );
-                                    final password = await _secureStorage.read(
-                                      'saved_password',
-                                    );
-                                    if (email == null ||
-                                        email.isEmpty ||
-                                        password == null ||
-                                        password.isEmpty) {
-                                      return;
-                                    }
+                                  onPressed: _biometricInProgress
+                                      ? null
+                                      : () async {
+                                          if (_biometricInProgress) return;
+                                          setState(
+                                            () => _biometricInProgress = true,
+                                          );
+                                          try {
+                                            final email = await _secureStorage
+                                                .read('saved_email');
+                                            final password =
+                                                await _secureStorage.read(
+                                                  'saved_password',
+                                                );
+                                            if (email == null ||
+                                                email.isEmpty ||
+                                                password == null ||
+                                                password.isEmpty) {
+                                              return;
+                                            }
 
-                                    if (!await BiometricService()
-                                        .authenticate()) {
-                                      return;
-                                    }
-                                    await authController.login(
-                                      email,
-                                      password,
-                                    );
-                                  },
+                                            if (!await BiometricService()
+                                                .authenticate()) {
+                                              return;
+                                            }
+                                            if (!mounted) return;
+                                            await authController.login(
+                                              email,
+                                              password,
+                                            );
+                                          } finally {
+                                            if (mounted) {
+                                              setState(
+                                                () => _biometricInProgress =
+                                                    false,
+                                              );
+                                            }
+                                          }
+                                        },
                                 );
                               },
                             ),

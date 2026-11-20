@@ -117,7 +117,8 @@ class PlacedOrder {
     required this.paymentStatus,
     required this.total,
     required this.restaurantName,
-    required this.itemsText,
+    this.restaurantImageUrl,
+    required this.items,
     this.deliveryOtp,
     this.createdAt,
     this.cashfree,
@@ -132,16 +133,19 @@ class PlacedOrder {
   final String paymentStatus;
   final double total;
   final String restaurantName;
-  final String itemsText; // "1 × Biryani, 2 × Naan"
+  final String? restaurantImageUrl;
+  final List<RestaurantOrderLine> items;
   final String? deliveryOtp;
   final DateTime? createdAt;
   final CashfreeInfo?
   cashfree; // only on the response of placeOrder() for online payments
 
   factory PlacedOrder.fromJson(Map<String, dynamic> j) {
+    final restaurant = j['restaurant'] as Map<String, dynamic>;
     final items = (j['items'] as List? ?? const [])
-        .map((e) => '${(e as Map)['quantity']} × ${e['name']}')
-        .join(', ');
+        .cast<Map<String, dynamic>>()
+        .map(RestaurantOrderLine.fromJson)
+        .toList();
     return PlacedOrder(
       id: j['id'] as int,
       orderNumber: j['order_number'] as String,
@@ -150,8 +154,9 @@ class PlacedOrder {
       paymentMethod: j['payment_method'] as String,
       paymentStatus: j['payment_status'] as String,
       total: _d(j['total_amount']),
-      restaurantName: (j['restaurant'] as Map)['name'] as String,
-      itemsText: items,
+      restaurantName: restaurant['name'] as String,
+      restaurantImageUrl: restaurant['image'] as String?,
+      items: items,
       deliveryOtp: j['delivery_otp']?.toString(),
       createdAt: DateTime.tryParse((j['created_at'] ?? '') as String),
       cashfree: j['cashfree'] == null
@@ -351,10 +356,16 @@ class RestaurantApi extends _ApiClient {
         .toList();
   }
 
-  List<Map<String, int>> _lines(List<CartLine> lines) =>
-      lines.map((l) => {'menu_item_id': l.item.id, 'quantity': l.qty}).toList();
+  List<Map<String, Object>> _lines(List<CartLine> lines) => [
+    for (final line in lines)
+      {
+        'menu_item_id': line.item.id,
+        'quantity': line.qty,
+        if (line.addons.isNotEmpty) 'addon_option_ids': line.addonOptionIds,
+      },
+  ];
 
-  /// The price the server will charge. Use it to double check the cart bill.
+  /// Prices and validates the cart for checkout.
   Future<BillQuote> quote({
     required int restaurantId,
     required List<CartLine> lines,

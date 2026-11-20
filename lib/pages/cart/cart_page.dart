@@ -154,6 +154,7 @@ class _CartPageState extends State<CartPage> {
         showBackButton: false,
       ),
       body: Obx(() {
+        final cartBusy = cartController.isMutating.value;
         if (cartController.isUpdating.value) {
           return const Center(child: CircularProgressIndicator());
         }
@@ -183,7 +184,9 @@ class _CartPageState extends State<CartPage> {
 
                   return Dismissible(
                     key: Key(item.product + index.toString()),
-                    direction: DismissDirection.endToStart,
+                    direction: cartBusy
+                        ? DismissDirection.none
+                        : DismissDirection.endToStart,
                     background: Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.only(right: 20),
@@ -257,26 +260,38 @@ class _CartPageState extends State<CartPage> {
                                 // Quantity
                                 Row(
                                   children: [
-                                    _qtyBtn(Icons.remove, () async {
-                                      if (item.quantity > 1) {
-                                        await cartController.updateQuantity(
-                                          item.product_id,
-                                          item.quantity - 1,
-                                        );
-                                      }
-                                    }),
+                                    _qtyBtn(
+                                      Icons.remove,
+                                      cartBusy
+                                          ? null
+                                          : () async {
+                                              if (item.quantity > 1) {
+                                                await cartController
+                                                    .updateQuantity(
+                                                      item.product_id,
+                                                      item.quantity - 1,
+                                                    );
+                                              }
+                                            },
+                                    ),
                                     Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                       ),
                                       child: Text("${item.quantity}"),
                                     ),
-                                    _qtyBtn(Icons.add, () async {
-                                      await cartController.updateQuantity(
-                                        item.product_id,
-                                        item.quantity + 1,
-                                      );
-                                    }),
+                                    _qtyBtn(
+                                      Icons.add,
+                                      cartBusy
+                                          ? null
+                                          : () async {
+                                              await cartController
+                                                  .updateQuantity(
+                                                    item.product_id,
+                                                    item.quantity + 1,
+                                                  );
+                                            },
+                                    ),
                                   ],
                                 ),
                               ],
@@ -872,7 +887,7 @@ class _CartPageState extends State<CartPage> {
   }
 
   // ── HELPERS ───────────────────────────────────────────────────
-  Widget _qtyBtn(IconData icon, VoidCallback onTap) {
+  Widget _qtyBtn(IconData icon, VoidCallback? onTap) {
     return GestureDetector(
       onTap: onTap,
       child: Container(

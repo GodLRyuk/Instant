@@ -302,14 +302,14 @@ class QtyStepper extends StatelessWidget {
   });
 
   final int qty;
-  final VoidCallback onMinus;
-  final VoidCallback onPlus;
+  final VoidCallback? onMinus;
+  final VoidCallback? onPlus;
   final bool filled; // true: green fill (menu), false: outlined (cart)
 
   @override
   Widget build(BuildContext context) {
     final fg = filled ? Colors.white : RColors.green;
-    Widget btn(IconData icon, String tip, VoidCallback tap) => InkWell(
+    Widget btn(IconData icon, String tip, VoidCallback? tap) => InkWell(
       onTap: tap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -343,6 +343,57 @@ class QtyStepper extends StatelessWidget {
           btn(Icons.add, 'Add one', onPlus),
         ],
       ),
+    );
+  }
+}
+
+class RestaurantOrderItems extends StatelessWidget {
+  const RestaurantOrderItems({
+    super.key,
+    required this.items,
+    this.centered = false,
+  });
+
+  final List<RestaurantOrderLine> items;
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: centered
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
+      children: [
+        if (items.isEmpty) const Text('Order items'),
+        for (final item in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Column(
+              crossAxisAlignment: centered
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${item.quantity} × ${item.name}',
+                  textAlign: centered ? TextAlign.center : TextAlign.start,
+                  style: const TextStyle(fontSize: 14, height: 1.4),
+                ),
+                for (final addon in item.addons)
+                  Padding(
+                    padding: EdgeInsets.only(left: centered ? 0 : 12),
+                    child: Text(
+                      '${addon.name} (+${rupees(addon.unitPrice)} per ${item.name})',
+                      textAlign: centered ? TextAlign.center : TextAlign.start,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: RColors.muted,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

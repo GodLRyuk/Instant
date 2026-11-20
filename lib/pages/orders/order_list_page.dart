@@ -4,6 +4,7 @@ import 'package:instant_delivery/controllers/order_controller.dart';
 import 'package:instant_delivery/pages/orders/order_detail_page.dart';
 import 'package:instant_delivery/restaurant/restaurant_orders_page.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
+import 'package:instant_delivery/widgets/grocery_checkout_status.dart';
 import 'package:instant_delivery/widgets/skeleton_loader.dart';
 
 class OrderPage extends StatelessWidget {
@@ -55,7 +56,12 @@ class OrderPage extends StatelessWidget {
             Expanded(
               child: TabBarView(
                 children: [
-                  _groceryOrders(),
+                  Column(
+                    children: [
+                      const GroceryCheckoutStatus(),
+                      Expanded(child: _groceryOrders()),
+                    ],
+                  ),
                   const RestaurantOrdersPage(showHeader: false),
                 ],
               ),

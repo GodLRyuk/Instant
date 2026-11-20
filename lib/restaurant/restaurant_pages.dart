@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/restaurant_api.dart';
@@ -39,7 +41,7 @@ class RestaurantHomeSection extends StatefulWidget {
 
 class _RestaurantHomeSectionState extends State<RestaurantHomeSection> {
   List<Restaurant> _restaurants = const [];
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
 
   @override
@@ -49,6 +51,7 @@ class _RestaurantHomeSectionState extends State<RestaurantHomeSection> {
   }
 
   Future<void> _load() async {
+    if (_loading || !mounted) return;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -231,14 +234,67 @@ class RestaurantCartPage extends StatefulWidget {
 class _RestaurantCartPageState extends State<RestaurantCartPage> {
   DeliveryAddress? _address = RestaurantModule.currentAddress();
   bool _deliveryChargeLoading = false;
+  bool _changingAddress = false;
   bool _servingArea = false;
   String? _deliveryMessage;
   int _deliveryChargeRequest = 0;
+  int _quoteRequest = 0;
+  Timer? _quoteTimer;
+  BillQuote? _quote;
+  bool _quoteLoading = false;
+  String? _quoteError;
 
   @override
   void initState() {
     super.initState();
+    RestaurantModule.cart.addListener(_scheduleQuote);
     _loadCurrentAddress();
+  }
+
+  @override
+  void dispose() {
+    RestaurantModule.cart.removeListener(_scheduleQuote);
+    _quoteTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleQuote() {
+    _quoteTimer?.cancel();
+    final request = ++_quoteRequest;
+    final cart = RestaurantModule.cart;
+    final restaurant = cart.restaurant;
+    final address = _address;
+    final canQuote =
+        restaurant != null && address != null && _servingArea && !cart.isEmpty;
+    setState(() {
+      _quote = null;
+      _quoteError = null;
+      _quoteLoading = canQuote;
+    });
+    if (!canQuote) return;
+    final lines = cart.lines;
+    _quoteTimer = Timer(const Duration(milliseconds: 250), () async {
+      try {
+        final quote = await RestaurantModule.api.quote(
+          restaurantId: restaurant.id,
+          addressId: address.id,
+          lines: lines,
+        );
+        if (!mounted || request != _quoteRequest) return;
+        setState(() {
+          _quote = quote;
+          _quoteLoading = false;
+        });
+      } catch (error) {
+        if (!mounted || request != _quoteRequest) return;
+        setState(() {
+          _quoteLoading = false;
+          _quoteError = error is RestaurantApiException
+              ? error.message
+              : 'Could not calculate the order total. Try again.';
+        });
+      }
+    });
   }
 
   Future<void> _loadCurrentAddress() async {
@@ -253,7 +309,6 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
     final restaurant = RestaurantModule.cart.restaurant;
     final address = _address;
     if (restaurant == null || address == null) {
-      RestaurantModule.cart.setDeliveryFee(0);
       if (mounted) {
         setState(() {
           _deliveryChargeLoading = false;
@@ -271,21 +326,19 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
       _servingArea = false;
       _deliveryMessage = null;
     });
-    RestaurantModule.cart.setDeliveryFee(0);
+    _scheduleQuote();
     try {
       final quote = await RestaurantModule.api.deliveryCharge(
         restaurantId: restaurant.id,
         addressId: address.id,
       );
       if (!mounted || request != _deliveryChargeRequest) return;
-      RestaurantModule.cart.setDeliveryFee(
-        quote.servingArea ? quote.deliveryFee ?? 0 : 0,
-      );
       setState(() {
         _deliveryChargeLoading = false;
         _servingArea = quote.servingArea;
         _deliveryMessage = quote.message;
       });
+      _scheduleQuote();
     } on RestaurantApiException catch (e) {
       if (!mounted || request != _deliveryChargeRequest) return;
       setState(() {
@@ -311,10 +364,16 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
   }
 
   Future<void> _changeAddress() async {
-    final picked = await RestaurantModule.pickAddress(context);
-    if (picked != null && mounted) {
-      setState(() => _address = picked);
-      await _refreshDeliveryCharge();
+    if (_changingAddress || _deliveryChargeLoading) return;
+    setState(() => _changingAddress = true);
+    try {
+      final picked = await RestaurantModule.pickAddress(context);
+      if (picked != null && mounted) {
+        setState(() => _address = picked);
+        await _refreshDeliveryCharge();
+      }
+    } finally {
+      if (mounted) setState(() => _changingAddress = false);
     }
   }
 
@@ -329,17 +388,22 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
       return;
     }
 
-    if (_address == null) {
+    final address = _address;
+    if (address == null) {
       _toast('Please choose a delivery address.');
       await _changeAddress();
       return;
     }
 
+    final quote = _quote;
+    if (quote == null) return;
+    if (method == PaymentMethod.cod && quote.total > 150) return;
+
     try {
       var order = await api.placeOrder(
         restaurantId: restaurant.id,
         lines: cart.lines,
-        addressId: _address!.id,
+        addressId: address.id,
         paymentMethod: method == PaymentMethod.online ? 'online' : 'cod',
       );
 
@@ -394,7 +458,13 @@ class _RestaurantCartPageState extends State<RestaurantCartPage> {
       deliveryChargeLoading: _deliveryChargeLoading,
       servingArea: _servingArea,
       deliveryMessage: _deliveryMessage,
-      onChangeAddress: _changeAddress,
+      quote: _quote,
+      quoteLoading: _quoteLoading,
+      quoteError: _quoteError,
+      onRetryQuote: _scheduleQuote,
+      onChangeAddress: _changingAddress || _deliveryChargeLoading
+          ? null
+          : _changeAddress,
       onPlaceOrder: _placeOrder,
     );
   }
@@ -411,110 +481,111 @@ class OrderPlacedPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: RColors.bg,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.check_circle, size: 88, color: RColors.green),
-              const SizedBox(height: 16),
-              const Text(
-                'Order placed!',
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Order ${order.orderNumber} · ${order.restaurantName}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 15, color: RColors.muted),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                order.itemsText,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: RColors.muted),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '${rupees(order.total)} · ${order.paymentMethod == 'cod' ? 'Pay on delivery' : 'Paid online'}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.check_circle, size: 88, color: RColors.green),
+                const SizedBox(height: 16),
+                const Text(
+                  'Order placed!',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Status: ${order.statusLabel}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 8),
+                Text(
+                  'Order ${order.orderNumber} · ${order.restaurantName}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 15, color: RColors.muted),
                 ),
-              ),
-              if (order.deliveryOtp != null &&
-                  order.deliveryOtp!.trim().isNotEmpty) ...[
-                const SizedBox(height: 20),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.amber.shade200),
+                const SizedBox(height: 4),
+                RestaurantOrderItems(items: order.items, centered: true),
+                const SizedBox(height: 12),
+                Text(
+                  '${rupees(order.total)} · ${order.paymentMethod == 'cod' ? 'Pay on delivery' : 'Paid online'}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
                   ),
-                  child: Column(
-                    children: [
-                      Text(
-                        'Delivery OTP',
-                        style: TextStyle(
-                          color: Colors.amber.shade900,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Status: ${order.statusLabel}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (order.deliveryOtp != null &&
+                    order.deliveryOtp!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.amber.shade200),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Delivery OTP',
+                          style: TextStyle(
+                            color: Colors.amber.shade900,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        order.deliveryOtp!.trim(),
-                        style: TextStyle(
-                          color: Colors.amber.shade900,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 4,
+                        const SizedBox(height: 6),
+                        Text(
+                          order.deliveryOtp!.trim(),
+                          style: TextStyle(
+                            color: Colors.amber.shade900,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 4,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Share this code with your delivery partner to confirm delivery.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.grey.shade700,
-                          fontSize: 12,
+                        const SizedBox(height: 4),
+                        Text(
+                          'Share this code with your delivery partner to confirm delivery.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.grey.shade700,
+                            fontSize: 12,
+                          ),
                         ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 28),
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    onPressed: () =>
+                        Navigator.of(context).popUntil((r) => r.isFirst),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: RColors.green,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                    ],
+                    ),
+                    child: const Text(
+                      'Back to home',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
               ],
-              const SizedBox(height: 28),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: () =>
-                      Navigator.of(context).popUntil((r) => r.isFirst),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: RColors.green,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  child: const Text(
-                    'Back to home',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

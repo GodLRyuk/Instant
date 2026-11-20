@@ -105,6 +105,55 @@ class Restaurant {
   }
 }
 
+class MenuAddonOption {
+  const MenuAddonOption({
+    required this.id,
+    required this.name,
+    required this.price,
+  });
+
+  final int id;
+  final String name;
+  final double price;
+
+  factory MenuAddonOption.fromJson(Map<String, dynamic> json) =>
+      MenuAddonOption(
+        id: json['id'] as int,
+        name: json['name'] as String,
+        price: double.parse(
+          (json['price'] ?? json['unit_price'] ?? 0).toString(),
+        ),
+      );
+}
+
+class MenuAddonGroup {
+  const MenuAddonGroup({
+    required this.name,
+    required this.options,
+    this.minSelections = 0,
+    required this.maxSelections,
+  });
+
+  final String name;
+  final List<MenuAddonOption> options;
+  final int minSelections;
+  final int? maxSelections;
+
+  factory MenuAddonGroup.fromJson(Map<String, dynamic> json) => MenuAddonGroup(
+    name: json['name'] as String,
+    options: (json['options'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()
+        .where(
+          (option) =>
+              option['is_available'] != false && option['is_active'] != false,
+        )
+        .map(MenuAddonOption.fromJson)
+        .toList(),
+    minSelections: json['min_selections'] as int? ?? 0,
+    maxSelections: json['max_selections'] as int?,
+  );
+}
+
 class MenuItem {
   const MenuItem({
     required this.id,
@@ -118,6 +167,7 @@ class MenuItem {
     this.imageUrl,
     this.isAvailable = true,
     this.packagingCharge = 0,
+    this.addonGroups = const [],
   });
 
   final int id;
@@ -131,6 +181,7 @@ class MenuItem {
   final String? imageUrl;
   final bool isAvailable;
   final double packagingCharge;
+  final List<MenuAddonGroup> addonGroups;
 
   /// 249 selling vs 299 MRP -> 17
   int? get discountPercent => (mrp != null && mrp! > price)
@@ -159,6 +210,61 @@ class MenuItem {
       imageUrl: j['image'] as String?,
       isAvailable: (j['is_available'] as bool?) ?? true,
       packagingCharge: double.parse((j['packaging_charge'] ?? 0).toString()),
+      addonGroups: (j['addon_groups'] as List? ?? const [])
+          .cast<Map<String, dynamic>>()
+          .where((group) => group['is_active'] != false)
+          .map(MenuAddonGroup.fromJson)
+          .where(
+            (group) => group.options.isNotEmpty && group.maxSelections != 0,
+          )
+          .toList(),
     );
   }
+}
+
+class SavedOrderAddon {
+  const SavedOrderAddon({
+    required this.groupName,
+    required this.name,
+    required this.unitPrice,
+  });
+
+  final String groupName;
+  final String name;
+  final double unitPrice;
+
+  factory SavedOrderAddon.fromJson(Map<String, dynamic> json) =>
+      SavedOrderAddon(
+        groupName: json['group_name'] as String? ?? '',
+        name: json['name'] as String,
+        unitPrice: double.parse(json['unit_price'].toString()),
+      );
+}
+
+class RestaurantOrderLine {
+  const RestaurantOrderLine({
+    required this.name,
+    required this.quantity,
+    required this.addons,
+    this.lineTotal,
+    this.imageUrl,
+  });
+
+  final String name;
+  final int quantity;
+  final List<SavedOrderAddon> addons;
+  final double? lineTotal;
+  final String? imageUrl;
+
+  factory RestaurantOrderLine.fromJson(Map<String, dynamic> json) =>
+      RestaurantOrderLine(
+        name: json['name'] as String,
+        quantity: json['quantity'] as int,
+        lineTotal: double.tryParse(json['line_total'].toString()),
+        imageUrl: json['image'] as String?,
+        addons: (json['addons'] as List? ?? const [])
+            .cast<Map<String, dynamic>>()
+            .map(SavedOrderAddon.fromJson)
+            .toList(),
+      );
 }

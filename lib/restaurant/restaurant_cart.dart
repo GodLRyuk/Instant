@@ -2,112 +2,75 @@ import 'package:flutter/foundation.dart';
 import '../models/restaurant_models.dart';
 
 class CartLine {
-  CartLine(this.item, this.qty);
+  CartLine(this.item, this.qty, [Iterable<MenuAddonOption> addons = const []])
+    : addons = List.unmodifiable(addons);
+
   final MenuItem item;
-  int qty;
+  final List<MenuAddonOption> addons;
+  final int qty;
+
+  List<int> get addonOptionIds =>
+      addons.map((option) => option.id).toList()..sort();
+  double get unitPrice =>
+      addons.fold(item.price, (sum, option) => sum + option.price);
+
+  String get key => keyFor(item.id, addonOptionIds);
+
+  static String keyFor(int itemId, List<int> sortedOptionIds) =>
+      '$itemId:${sortedOptionIds.join(',')}';
 }
 
-/// Bill shown on screen. The server must recalculate it when the order is placed.
-class RestaurantBill {
-  const RestaurantBill({
-    required this.itemTotal,
-    required this.discount,
-    required this.deliveryFee,
-    required this.packaging,
-    required this.gst,
-  });
-
-  final double itemTotal;
-  final double discount;
-  final double deliveryFee;
-  final double packaging;
-  final double gst;
-
-  double get total => itemTotal - discount + deliveryFee + packaging + gst;
-}
-
-/// One restaurant per cart. Share ONE instance between the menu and cart screens
-/// (Provider, GetIt, a global, or pass it down).
 class RestaurantCart extends ChangeNotifier {
   Restaurant? _restaurant;
-  double? _deliveryFee;
-  final Map<int, CartLine> _lines = {};
+  final Map<String, CartLine> _lines = {};
 
   Restaurant? get restaurant => _restaurant;
   List<CartLine> get lines => _lines.values.toList();
   bool get isEmpty => _lines.isEmpty;
-  int get itemCount => _lines.values.fold(0, (sum, l) => sum + l.qty);
-  int qtyOf(int itemId) => _lines[itemId]?.qty ?? 0;
+  int get itemCount => _lines.values.fold(0, (sum, line) => sum + line.qty);
+  double get itemSubtotal =>
+      _lines.values.fold(0, (sum, line) => sum + line.unitPrice * line.qty);
+
+  CartLine? plainLine(int itemId) => _lines[CartLine.keyFor(itemId, const [])];
 
   /// The caller should ask the user first if the cart holds another restaurant.
-  void add(Restaurant restaurant, MenuItem item) {
+  void add(
+    Restaurant restaurant,
+    MenuItem item, {
+    List<MenuAddonOption> addons = const [],
+  }) {
     if (_restaurant?.id != restaurant.id) {
       _lines.clear();
       _restaurant = restaurant;
-      _deliveryFee = null;
     }
-    final line = _lines[item.id];
-    if (line == null) {
-      _lines[item.id] = CartLine(item, 1);
+    final line = CartLine(item, 1, addons);
+    final existing = _lines[line.key];
+    _lines[line.key] = existing == null
+        ? line
+        : CartLine(item, existing.qty + 1, addons);
+    notifyListeners();
+  }
+
+  void increment(CartLine line) => _changeQuantity(line.key, 1);
+
+  void decrement(CartLine line) => _changeQuantity(line.key, -1);
+
+  void _changeQuantity(String key, int delta) {
+    final line = _lines[key];
+    if (line == null) return;
+    final quantity = line.qty + delta;
+    if (quantity == 0) {
+      _lines.remove(key);
     } else {
-      line.qty++;
+      _lines[key] = CartLine(line.item, quantity, line.addons);
     }
-    notifyListeners();
-  }
-
-  void increment(MenuItem item) {
-    final line = _lines[item.id];
-    if (line == null) return;
-    line.qty++;
-    notifyListeners();
-  }
-
-  void decrement(MenuItem item) {
-    final line = _lines[item.id];
-    if (line == null) return;
-    line.qty--;
-    if (line.qty <= 0) _lines.remove(item.id);
-    if (_lines.isEmpty) {
-      _restaurant = null;
-      _deliveryFee = null;
-    }
+    if (_lines.isEmpty) _restaurant = null;
     notifyListeners();
   }
 
   void clear() {
     _lines.clear();
     _restaurant = null;
-    _deliveryFee = null;
     notifyListeners();
-  }
-
-  void setDeliveryFee(double fee) {
-    _deliveryFee = fee;
-    notifyListeners();
-  }
-
-  RestaurantBill get bill {
-    final r = _restaurant;
-    double itemTotal = 0;
-    double packaging = 0;
-    for (final l in _lines.values) {
-      itemTotal += l.item.price * l.qty;
-      packaging += l.item.packagingCharge; // once per dish, not per quantity
-    }
-    double discount = 0;
-    if (r != null && r.hasOffer) {
-      discount = (itemTotal * r.offerPercent! / 100).roundToDouble();
-      if (r.offerMaxDiscount > 0 && discount > r.offerMaxDiscount) {
-        discount = r.offerMaxDiscount.toDouble();
-      }
-    }
-    final gst = ((itemTotal - discount) * 0.05).roundToDouble();
-    return RestaurantBill(
-      itemTotal: itemTotal,
-      discount: discount,
-      deliveryFee: _deliveryFee ?? r?.deliveryFee ?? 0,
-      packaging: packaging,
-      gst: gst,
-    );
   }
 }

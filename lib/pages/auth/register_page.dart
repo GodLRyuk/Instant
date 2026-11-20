@@ -87,6 +87,7 @@ class _RegisterPageState extends State<RegisterPage> {
                   color: Colors.black,
                   isLoading: isLoading, // ✅ important
                   onPressed: () async {
+                    if (isLoading) return;
                     if (!_validateFields()) return;
 
                     setState(() {
@@ -109,15 +110,17 @@ class _RegisterPageState extends State<RegisterPage> {
 
                       final result = await _apiService.register(model);
 
-                      // if (!context.mounted) return;
+                      if (!context.mounted) return;
 
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => OtpPage(email: result.email),
+                          builder: (_) =>
+                              OtpPage(email: result.email, phone: model.phone),
                         ),
                       );
                     } catch (e) {
+                      if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
@@ -126,9 +129,11 @@ class _RegisterPageState extends State<RegisterPage> {
                         ),
                       );
                     } finally {
-                      setState(() {
-                        isLoading = false;
-                      });
+                      if (mounted) {
+                        setState(() {
+                          isLoading = false;
+                        });
+                      }
                     }
                   },
                 ),

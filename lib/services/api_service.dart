@@ -41,9 +41,9 @@ class ApiService {
   String _errorMessage(DioException error, String fallback) {
     final data = error.response?.data;
     if (data is Map) {
-      final message = data['message'];
-      if (message != null && message.toString().isNotEmpty) {
-        return message.toString();
+      final detail = data['detail'] ?? data['error'] ?? data['message'];
+      if (detail != null && detail.toString().isNotEmpty) {
+        return detail.toString();
       }
     } else if (data is String && data.isNotEmpty) {
       return data;
@@ -153,27 +153,25 @@ class ApiService {
     }
   }
 
-  Future<Map<String, dynamic>> verifyOtp({
-    required String type,
-    String? email,
-    required String otp,
+  Future<Map<String, dynamic>> verifyRegistrationFirebaseToken({
+    required String email,
+    required String idToken,
   }) async {
-    final Map<String, dynamic> data = {"type": type, "otp": otp};
-
-    if (type == "register" && email != null) {
-      data["email"] = email;
-    }
-
-    final response = await _dio.post('/accounts/verify-otp/', data: data);
-
-    if (response.data is Map && response.data["error"] != null) {
+    try {
+      final response = await _dio.post(
+        '/accounts/verify-otp/',
+        data: {
+          'type': 'register',
+          'email': email,
+          'firebase_id_token': idToken,
+        },
+      );
+      return Map<String, dynamic>.from(response.data as Map);
+    } on DioException catch (error) {
       throw Exception(
-        "${response.data["error"]}"
-        "${response.data["attempts_left"] != null ? ' (Attempts left: ${response.data["attempts_left"]})' : ''}",
+        _errorMessage(error, 'Could not verify your phone number.'),
       );
     }
-
-    return response.data;
   }
 
   Future<Map<String, dynamic>> verifyEmailChangeOtp({

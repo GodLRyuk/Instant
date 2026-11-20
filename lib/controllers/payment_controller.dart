@@ -1,3 +1,10 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:instant_delivery/config/app_config.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
+import 'package:instant_delivery/pages/orders/order_detail_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -6,22 +13,49 @@ import '../services/api_service.dart';
 import '../services/cashfree_checkout.dart';
 
 class PaymentController extends GetxController {
-  var isLoading = false.obs;
+  static PaymentController get instance => Get.isRegistered<PaymentController>()
+      ? Get.find<PaymentController>()
+      : Get.put(PaymentController(), permanent: true);
+
+  final isLoading = false.obs;
+  final checkoutReady = false.obs;
+  final cashfreeReference = ''.obs;
+  final checkoutStatus = ''.obs;
+  final statusMessage = ''.obs;
+  final paymentExpiresAt = Rxn<DateTime>();
 
   final ApiService _apiService = ApiService();
+  String? _checkoutKey;
 
-  // Store pending order details (used in _handleSuccess after payment)
-  List? _pendingItems;
-  dynamic _pendingAddress;
-  double? _pendingAmount;
-  String? _pendingMethod;
-  String? _pendingCouponCode;
-  String? _currentLat;
-  String? _currentLng;
-  String? _pendingDeliveryType;
-  String? _pendingScheduledDate;
-  String? _pendingScheduledSlotStart;
-  String? _pendingScheduledSlotEnd;
+  bool get hasCheckout =>
+      cashfreeReference.value.isNotEmpty &&
+      checkoutStatus.value != 'FAILED' &&
+      checkoutStatus.value != 'REFUNDED';
+
+  Future<void> restoreCheckout() async {
+    if (isLoading.value) return;
+    isLoading.value = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = prefs.getInt('user_id');
+      final key = userId == null || userId <= 0
+          ? null
+          : 'grocery_checkout.${AppConfig.baseUrl}.$userId';
+      if (_checkoutKey == key && checkoutReady.value) return;
+      _checkoutKey = key;
+      final saved = key == null ? null : prefs.getString(key);
+      final checkout = saved == null ? const {} : jsonDecode(saved) as Map;
+      cashfreeReference.value = checkout['reference'] as String? ?? '';
+      paymentExpiresAt.value = DateTime.tryParse(
+        checkout['expires_at'] as String? ?? '',
+      );
+      checkoutStatus.value = cashfreeReference.value.isEmpty ? '' : 'PENDING';
+      statusMessage.value = '';
+      checkoutReady.value = true;
+    } finally {
+      isLoading.value = false;
+    }
+  }
 
   Future<void> processPayment({
     required List items,
@@ -36,211 +70,207 @@ class PaymentController extends GetxController {
     String? scheduledSlotStart,
     String? scheduledSlotEnd,
   }) async {
+    if (isLoading.value || hasCheckout) return;
+    isLoading.value = true;
     try {
-      isLoading.value = true;
+      if (paymentMethod != 'COD' && _checkoutKey == null) {
+        _showErrorSheet('Please sign in again before paying online.');
+        return;
+      }
 
-      // Validate location, service area, and stock before charging.
-      final validateRes = await _apiService.validateOrder(
+      final validation = await _apiService.validateOrder(
         items: items,
         addressId: address.id,
         currentLat: currentLat,
         currentLng: currentLng,
       );
-
-      final validateStatus = validateRes["statusCode"];
-      final validateData = validateRes["data"];
-
-      if (validateStatus == 400) {
-        final data = validateData;
-        String errorMsg = "Validation failed. Please try again.";
-
-        if (data is List && data.isNotEmpty) {
-          errorMsg = data.first.toString();
-        } else if (data is Map) {
-          final val = data.values.first;
-          errorMsg = val is List ? val.first.toString() : val.toString();
-        }
-
-        _showErrorSheet(errorMsg);
-        return;
-      }
-      if (validateStatus != 200) {
-        _showErrorSheet("Something went wrong. Please try again.");
+      if (validation['statusCode'] != 200) {
+        await _showCheckoutError(validation['data']);
         return;
       }
 
-      // Keep checkout details in memory; the server creates an app order only
-      // after Cashfree payment verification succeeds.
-      _pendingItems = items;
-      _pendingAddress = address;
-      _pendingAmount = totalAmount;
-      _pendingMethod = paymentMethod;
-      _pendingCouponCode = couponCode;
-      _currentLat = currentLat;
-      _currentLng = currentLng;
-      _pendingDeliveryType = deliveryType;
-      _pendingScheduledDate = scheduledDate;
-      _pendingScheduledSlotStart = scheduledSlotStart;
-      _pendingScheduledSlotEnd = scheduledSlotEnd;
-
-      // COD stays outside the online payment gateway.
-      if (paymentMethod == "COD") {
-        await _createOrder(paymentStatus: "PENDING");
+      final created = await _apiService.createOrder(
+        items: items,
+        address_id: address.id,
+        totalAmount: totalAmount,
+        paymentMethod: paymentMethod == 'COD' ? 'COD' : 'cashfree',
+        paymentStatus: 'PENDING',
+        couponCode: couponCode,
+        currentLat: currentLat,
+        currentLng: currentLng,
+        deliveryType: deliveryType,
+        scheduledDate: scheduledDate,
+        scheduledSlotStart: scheduledSlotStart,
+        scheduledSlotEnd: scheduledSlotEnd,
+      );
+      if (created['statusCode'] != 200 && created['statusCode'] != 201) {
+        await _showCheckoutError(created['data']);
         return;
       }
 
-      await _startCashfreePayment();
-    } catch (e) {
-      AppSnackbar.show("Error", e.toString());
+      final data = created['data'];
+      final orderData = data is Map ? data : const {};
+      if (paymentMethod == 'COD') {
+        _showOrderPlaced(
+          int.tryParse('${orderData['order_id'] ?? orderData['id']}'),
+        );
+        return;
+      }
+      final cashfree = orderData['cashfree'] is Map
+          ? orderData['cashfree'] as Map
+          : orderData;
+      final reference =
+          (cashfree['cashfree_order_id'] ??
+                  cashfree['order_id'] ??
+                  orderData['payment_intent_id'])
+              ?.toString()
+              .trim();
+      final session = cashfree['payment_session_id']?.toString().trim();
+      if (reference == null || reference.isEmpty) {
+        _showErrorSheet(
+          'We couldn’t open Cashfree checkout. Please try again.',
+        );
+        return;
+      }
+
+      cashfreeReference.value = reference;
+      checkoutStatus.value = 'PENDING';
+      statusMessage.value = '';
+      final expiry =
+          orderData['payment_expires_at'] ?? cashfree['payment_expires_at'];
+      paymentExpiresAt.value = DateTime.tryParse(expiry?.toString() ?? '');
+      final prefs = await SharedPreferences.getInstance();
+      final key = _checkoutKey!;
+      if (!await prefs.setString(
+        key,
+        jsonEncode({'reference': reference, 'expires_at': expiry?.toString()}),
+      )) {
+        throw StateError('Could not save checkout reference');
+      }
+      if (session == null || session.isEmpty) {
+        statusMessage.value =
+            'We couldn’t open Cashfree. Check this checkout before trying again.';
+        return;
+      }
+
+      await CashfreeCheckout.pay(orderId: reference, paymentSessionId: session);
+      await _verifyCheckout();
+    } on DioException catch (error) {
+      await _showCheckoutError(checkoutClientErrorData(error));
+    } catch (_) {
+      _showErrorSheet(
+        'We couldn’t continue checkout. Please check your payment status if you already started paying.',
+      );
     } finally {
       isLoading.value = false;
     }
   }
 
-  Future<void> _startCashfreePayment() async {
-    final created = await _apiService.createOrder(
-      items: _pendingItems!,
-      address_id: _pendingAddress!.id,
-      totalAmount: _pendingAmount!,
-      paymentMethod: 'cashfree',
-      paymentStatus: 'PENDING',
-      couponCode: _pendingCouponCode,
-      currentLat: _currentLat,
-      currentLng: _currentLng,
-      deliveryType: _pendingDeliveryType ?? 'ASAP',
-      scheduledDate: _pendingScheduledDate,
-      scheduledSlotStart: _pendingScheduledSlotStart,
-      scheduledSlotEnd: _pendingScheduledSlotEnd,
-    );
-    final data = created['data'];
-    if (created['statusCode'] != 200 && created['statusCode'] != 201) {
-      _showErrorSheet(_orderError(data));
-      return;
+  Future<void> recheckCheckout() async {
+    if (isLoading.value || !hasCheckout) return;
+    isLoading.value = true;
+    try {
+      await _verifyCheckout();
+    } finally {
+      isLoading.value = false;
     }
+  }
 
-    final orderData = data is Map ? data : const <String, dynamic>{};
-    final cashfree = orderData['cashfree'] is Map
-        ? orderData['cashfree'] as Map
-        : orderData;
-    final cashfreeOrderId =
-        cashfree['cashfree_order_id']?.toString() ??
-        cashfree['order_id']?.toString() ??
-        '';
-    final paymentSessionId = cashfree['payment_session_id']?.toString() ?? '';
-    if (cashfreeOrderId.isEmpty || paymentSessionId.isEmpty) {
-      _showErrorSheet(
-        'The server did not return Cashfree checkout details. Please try again.',
-      );
-      return;
-    }
-
-    final result = await CashfreeCheckout.pay(
-      orderId: cashfreeOrderId,
-      paymentSessionId: paymentSessionId,
-    );
-
-    // Checkout callbacks are not proof of payment. Ask our server to verify
-    // the Cashfree payment before the backend creates the app order.
+  Future<void> _verifyCheckout() async {
+    statusMessage.value = '';
     try {
       final verification = await _apiService.verifyPayment({
-        'cashfree_order_id': result.orderId.isEmpty
-            ? cashfreeOrderId
-            : result.orderId,
+        'cashfree_order_id': cashfreeReference.value,
       });
-      final verified = verification is Map ? verification : const {};
-      if ((verified['payment_status'] ?? '').toString().toUpperCase() ==
-          'PAID') {
-        _clearPending();
-        _showOrderPlaced();
-      } else {
-        _showErrorSheet(
-          result.errorMessage ?? 'Payment was not completed. Please try again.',
-        );
-      }
+      await _applyVerification(verification);
+    } on DioException catch (error) {
+      await _applyVerification(checkoutClientErrorData(error));
     } catch (_) {
-      AppSnackbar.show(
-        'Payment status pending',
-        'We could not confirm your payment yet. Please check your orders or contact support.',
-        snackPosition: SnackPosition.TOP,
-      );
+      statusMessage.value =
+          'We couldn’t check your payment. Check again in a moment.';
     }
   }
 
-  // COD orders are created immediately; online orders are created only after
-  // the backend verifies the Cashfree payment.
-  Future<void> _createOrder({required String paymentStatus}) async {
-    try {
-      isLoading.value = true;
+  Future<void> _applyVerification(dynamic data) async {
+    final response = data is Map ? data : const {};
+    const statuses = {
+      'PAID',
+      'PENDING',
+      'FAILED',
+      'REFUND_PENDING',
+      'REFUNDED',
+      'REFUND_FAILED',
+    };
+    final status = [response['status'], response['payment_status']]
+        .map((value) => value?.toString().trim().toUpperCase())
+        .firstWhere(statuses.contains, orElse: () => null);
 
-      final res = await _apiService.createOrder(
-        items: _pendingItems!,
-        address_id: _pendingAddress!.id,
-        totalAmount: _pendingAmount!,
-        paymentMethod: _pendingMethod!,
-        paymentStatus: paymentStatus,
-        couponCode: _pendingCouponCode,
-        currentLat: _currentLat,
-        currentLng: _currentLng,
-        deliveryType: _pendingDeliveryType ?? 'ASAP',
-        scheduledDate: _pendingScheduledDate,
-        scheduledSlotStart: _pendingScheduledSlotStart,
-        scheduledSlotEnd: _pendingScheduledSlotEnd,
-      );
-
-      final statusCode = res["statusCode"];
-      final resData = res["data"];
-
-      if (statusCode != 200 && statusCode != 201) {
-        _showErrorSheet(_orderError(resData));
+    switch (status) {
+      case 'PAID':
+        final orderId = int.tryParse('${response['order_id']}');
+        if (orderId != null && orderId > 0) {
+          await _clearCheckout();
+          _showOrderPlaced(orderId);
+          return;
+        }
+        statusMessage.value =
+            'Your payment was received. Check again for your order.';
         return;
-      }
-
-      _clearPending();
-      _showOrderPlaced();
-    } catch (e) {
-      AppSnackbar.show(
-        "Error",
-        "Order creation failed — contact support",
-        snackPosition: SnackPosition.TOP,
-      );
-    } finally {
-      isLoading.value = false;
+      case 'FAILED':
+      case 'REFUNDED':
+        checkoutStatus.value = status!;
+        await _forgetSavedCheckout();
+        return;
+      case 'REFUND_PENDING':
+      case 'REFUND_FAILED':
+      case 'PENDING':
+        checkoutStatus.value = status!;
+        return;
+      default:
+        statusMessage.value =
+            checkoutApiMessage(data) ??
+            'We couldn’t confirm your payment status. Check again in a moment.';
     }
   }
 
-  String _orderError(dynamic data) {
-    if (data is Map) {
-      return (data['location'] ??
-              data['pincode'] ??
-              data['error'] ??
-              data['message'] ??
-              'Order creation failed')
-          .toString();
-    }
-    return 'Order creation failed. Please try again.';
+  Future<void> _forgetSavedCheckout() async {
+    final key = _checkoutKey;
+    if (key == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(key);
   }
 
-  void _showOrderPlaced() {
+  Future<void> _clearCheckout() async {
+    await _forgetSavedCheckout();
+    cashfreeReference.value = '';
+    checkoutStatus.value = '';
+    statusMessage.value = '';
+    paymentExpiresAt.value = null;
+  }
+
+  Future<void> _showCheckoutError(dynamic data) async {
+    final message = checkoutApiMessage(data);
+    final stockUnavailable = await refreshCartAfterStockError(data);
+    _showErrorSheet(
+      message ??
+          (stockUnavailable
+              ? 'An item is no longer available in the requested quantity. Review your cart.'
+              : 'We couldn’t place your order. Please try again.'),
+    );
+  }
+
+  void _showOrderPlaced(int? orderId) {
     AppSnackbar.show(
-      'Success',
-      'Order Placed Successfully!',
+      'Order placed',
+      'Your order was placed successfully.',
       snackPosition: SnackPosition.TOP,
     );
-    Get.offAll(() => const MainNavigation(initialIndex: 2));
-  }
-
-  void _clearPending() {
-    _pendingItems = null;
-    _pendingAddress = null;
-    _pendingAmount = null;
-    _pendingMethod = null;
-    _pendingCouponCode = null;
-    _currentLat = null;
-    _currentLng = null;
-    _pendingDeliveryType = null;
-    _pendingScheduledDate = null;
-    _pendingScheduledSlotStart = null;
-    _pendingScheduledSlotEnd = null;
+    Get.offAll(() => const MainNavigation(initialIndex: 1));
+    if (orderId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Get.to(() => OrderDetailPage(orderId: orderId));
+      });
+    }
   }
 
   void _showErrorSheet(String message) {
@@ -270,7 +300,7 @@ class PaymentController extends GetxController {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.location_off_rounded,
+                Icons.error_outline_rounded,
                 color: Colors.red.shade400,
                 size: 36,
               ),
@@ -313,10 +343,5 @@ class PaymentController extends GetxController {
       ),
       isScrollControlled: true,
     );
-  }
-
-  @override
-  void onClose() {
-    super.onClose();
   }
 }

@@ -7,6 +7,10 @@ import 'package:instant_delivery/controllers/auth_controller.dart';
 class WishlistController extends GetxController {
   final RxList<ProductModel> items = <ProductModel>[].obs;
   final RxBool isLoading = false.obs;
+  final _updating = <int>{}.obs;
+
+  bool isUpdating(int productId) => _updating.contains(productId);
+
   static final ApiService _api = ApiService();
   @override
   void onInit() {
@@ -40,34 +44,34 @@ class WishlistController extends GetxController {
       return;
     }
 
-    if (isWishlisted(product.id)) {
-      // Optimistic update — remove immediately, revert on failure
-      items.removeWhere((p) => p.id == product.id);
-      final success = await _api.removeFromWishlist(product.id);
-      if (!success) {
-        items.add(product); // revert
-        AppSnackbar.show('Error', 'Could not remove from wishlist');
+    if (!_updating.add(product.id)) return;
+    final wasSaved = isWishlisted(product.id);
+    try {
+      if (wasSaved) {
+        items.removeWhere((p) => p.id == product.id);
       } else {
-        AppSnackbar.show(
-          'Removed',
-          '${product.name} removed from wishlist',
-          snackPosition: SnackPosition.BOTTOM,
-        );
+        items.add(product);
       }
-    } else {
-      // Optimistic update — add immediately, revert on failure
-      items.add(product);
-      final success = await _api.addToWishlist(product.id);
-      if (!success) {
-        items.removeWhere((p) => p.id == product.id); // revert
-        AppSnackbar.show('Error', 'Could not add to wishlist');
+      final success = wasSaved
+          ? await _api.removeFromWishlist(product.id)
+          : await _api.addToWishlist(product.id);
+      if (!success) throw StateError('Wishlist update failed');
+      AppSnackbar.show(
+        wasSaved ? 'Removed' : 'Saved',
+        wasSaved
+            ? '${product.name} removed from wishlist'
+            : '${product.name} added to wishlist',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } catch (_) {
+      if (wasSaved) {
+        items.add(product);
       } else {
-        AppSnackbar.show(
-          'Saved',
-          '${product.name} added to wishlist',
-          snackPosition: SnackPosition.BOTTOM,
-        );
+        items.removeWhere((p) => p.id == product.id);
       }
+      AppSnackbar.show('Error', 'Could not update wishlist');
+    } finally {
+      _updating.remove(product.id);
     }
   }
 }

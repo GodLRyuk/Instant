@@ -7,11 +7,7 @@ class EmailOtpPage extends StatefulWidget {
   final Map<String, dynamic> data;
   final File? image;
 
-  const EmailOtpPage({
-    super.key,
-    required this.data,
-    this.image,
-  });
+  const EmailOtpPage({super.key, required this.data, this.image});
 
   @override
   State<EmailOtpPage> createState() => _EmailOtpPageState();
@@ -48,8 +44,7 @@ class _EmailOtpPageState extends State<EmailOtpPage> {
                 children: [
                   SizedBox(height: h * 0.08),
 
-                  const Icon(Icons.lock_outline,
-                      size: 60, color: Colors.white),
+                  const Icon(Icons.lock_outline, size: 60, color: Colors.white),
 
                   SizedBox(height: h * 0.05),
 
@@ -158,40 +153,38 @@ class _EmailOtpPageState extends State<EmailOtpPage> {
   }
 
   Future<void> verifyOtp() async {
-  if (otpController.text.trim().isEmpty) {
+    if (isLoading) return;
+    if (otpController.text.trim().isEmpty) {
+      setState(() {
+        errorMessage = "Please enter OTP";
+      });
+      return;
+    }
+
     setState(() {
-      errorMessage = "Please enter OTP";
+      isLoading = true;
+      errorMessage = "";
     });
-    return;
-  }
 
-  setState(() {
-    isLoading = true;
-    errorMessage = "";
-  });
+    try {
+      // ✅ Call API
+      await _apiService.verifyEmailChangeOtp(otp: otpController.text.trim());
 
-  try {
-    // ✅ Call API
-    await _apiService.verifyEmailChangeOtp(
-      otp: otpController.text.trim(),
-    );
+      // ⏳ HOLD LOADER FOR 4 SECONDS
+      await Future.delayed(const Duration(seconds: 4));
 
-    // ⏳ HOLD LOADER FOR 4 SECONDS
-    await Future.delayed(const Duration(seconds: 4));
+      if (!mounted) return;
 
-    if (!mounted) return;
-
-    // ✅ RETURN SUCCESS
-    Get.back(result: true);
-
-  } catch (e) {
-    setState(() {
-      errorMessage = e.toString().replaceAll("Exception: ", "");
-    });
-  } finally {
-    if (mounted) {
-      setState(() => isLoading = false);
+      // ✅ RETURN SUCCESS
+      Get.back(result: true);
+    } catch (e) {
+      setState(() {
+        errorMessage = e.toString().replaceAll("Exception: ", "");
+      });
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
     }
   }
-}
 }
