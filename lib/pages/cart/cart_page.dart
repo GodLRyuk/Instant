@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:instant_delivery/models/order_product_discount.dart';
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -5,9 +7,10 @@ import 'package:instant_delivery/controllers/address_controller.dart';
 import 'package:instant_delivery/controllers/cart_controller.dart';
 import 'package:instant_delivery/controllers/coupon_controller.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
+import 'package:instant_delivery/models/cart_model.dart';
 import 'package:instant_delivery/pages/cart/checkout_page.dart';
 import 'package:instant_delivery/services/api_service.dart';
-import 'package:instant_delivery/utils/delivery_charge.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
 
 class CartPage extends StatefulWidget {
@@ -33,8 +36,11 @@ class _CartPageState extends State<CartPage> {
   final AddressController addressController = Get.put(AddressController());
 
   final RxDouble estimatedDeliveryFee = 0.0.obs;
+  final _productDiscount = Rxn<OrderProductDiscount>();
   final RxBool isFeeLoading = false.obs;
   final RxString feeError = ''.obs;
+  final _stockErrorProducts = <int>{}.obs;
+  int _deliveryFeeRequest = 0;
   @override
   void initState() {
     super.initState();
@@ -102,11 +108,14 @@ class _CartPageState extends State<CartPage> {
   }
 
   Future<void> _fetchDeliveryFee() async {
+    if (!mounted) return;
+    final requestId = ++_deliveryFeeRequest;
+    _productDiscount.value = null;
     final address = addressController.selectedAddress.value;
-    if (address == null) return;
-
-    isFeeLoading.value = true;
     feeError.value = '';
+    _stockErrorProducts.clear();
+    isFeeLoading.value = address != null;
+    if (address == null) return;
 
     try {
       final apiItems = cartController.cartItems
@@ -122,25 +131,46 @@ class _CartPageState extends State<CartPage> {
         currentLng: null,
       );
 
-      if (res["statusCode"] == 200) {
-        final data = res["data"];
+      if (!mounted || requestId != _deliveryFeeRequest) return;
+      final data = res["data"];
+      if (res["statusCode"] == 200 &&
+          data is Map &&
+          data['valid'] != false &&
+          !isStockError(data)) {
         estimatedDeliveryFee.value = (data["delivery_fee"] as num).toDouble();
+        _productDiscount.value = OrderProductDiscount.fromValidation(data);
       } else {
-        final data = res["data"];
-        String msg = "Could not calculate delivery fee for this address.";
-        if (data is Map) {
-          final val = data.values.first;
-          msg = val is List ? val.first.toString() : val.toString();
-        }
-        feeError.value = msg;
+        _showDeliveryFeeError(
+          data,
+          "Could not calculate delivery fee for this address.",
+        );
         estimatedDeliveryFee.value = 0.0;
       }
-    } catch (e) {
-      feeError.value = "Failed to check delivery availability.";
+    } catch (error) {
+      if (!mounted || requestId != _deliveryFeeRequest) return;
+      final data = error is DioException
+          ? checkoutClientErrorData(error)
+          : null;
+      _showDeliveryFeeError(data, "Failed to check delivery availability.");
       estimatedDeliveryFee.value = 0.0;
     } finally {
-      isFeeLoading.value = false;
+      if (mounted && requestId == _deliveryFeeRequest) {
+        isFeeLoading.value = false;
+      }
     }
+  }
+
+  void _showDeliveryFeeError(dynamic data, String fallback) {
+    if (isStockError(data)) {
+      final ids = stockErrorProductIds(data, {
+        for (final item in cartController.cartItems.whereType<CartItem>())
+          item.product_id: item.product,
+      });
+      _stockErrorProducts.assignAll(ids);
+      if (ids.isEmpty) feeError.value = insufficientStockMessage;
+      return;
+    }
+    feeError.value = checkoutApiMessage(data) ?? fallback;
   }
 
   // ── Build ─────────────────────────────────────────────────────
@@ -151,7 +181,7 @@ class _CartPageState extends State<CartPage> {
       appBar: const CustomAppBar(
         title: "My Cart",
         isTransparent: false,
-        showBackButton: false,
+        showBackButton: true,
       ),
       body: Obx(() {
         final cartBusy = cartController.isMutating.value;
@@ -169,6 +199,7 @@ class _CartPageState extends State<CartPage> {
             ? 0.0
             : estimatedDeliveryFee.value;
         final discount = couponController.discountAmount.value;
+        final productDiscount = _productDiscount.value;
         final subtotal = cartTotal + delivery;
         final finalAmount = subtotal - discount;
 
@@ -180,7 +211,8 @@ class _CartPageState extends State<CartPage> {
                 padding: const EdgeInsets.all(25),
                 itemCount: cartController.cartItems.length,
                 itemBuilder: (context, index) {
-                  final item = cartController.cartItems[index];
+                  final item = cartController.cartItems[index] as CartItem;
+                  final hasCombo = item.freeQty > 0 || item.addMoreForCombo > 0;
 
                   return Dismissible(
                     key: Key(item.product + index.toString()),
@@ -218,85 +250,122 @@ class _CartPageState extends State<CartPage> {
                         color: const Color(0xFFE8F5E9),
                         borderRadius: BorderRadius.circular(20),
                       ),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Image
-                          Container(
-                            height: 70,
-                            width: 70,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: item.image != null
-                                ? ClipRRect(
-                                    borderRadius: BorderRadius.circular(16),
-                                    child: Image.network(
-                                      item.image!,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  )
-                                : const Icon(Icons.shopping_bag),
-                          ),
-                          const SizedBox(width: 12),
-                          // Details
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.product,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
+                          Row(
+                            children: [
+                              // Image
+                              Container(
+                                height: 70,
+                                width: 70,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  "Price: ₹${item.price}",
-                                  style: TextStyle(color: Colors.grey[700]),
-                                ),
-                                const SizedBox(height: 6),
-                                // Quantity
-                                Row(
+                                child: item.image != null
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(16),
+                                        child: Image.network(
+                                          item.image!,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    : const Icon(Icons.shopping_bag),
+                              ),
+                              const SizedBox(width: 12),
+                              // Details
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    _qtyBtn(
-                                      Icons.remove,
-                                      cartBusy
-                                          ? null
-                                          : () async {
-                                              if (item.quantity > 1) {
-                                                await cartController
-                                                    .updateQuantity(
-                                                      item.product_id,
-                                                      item.quantity - 1,
-                                                    );
-                                              }
-                                            },
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
+                                    Text(
+                                      item.product,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 16,
                                       ),
-                                      child: Text("${item.quantity}"),
                                     ),
-                                    _qtyBtn(
-                                      Icons.add,
-                                      cartBusy
-                                          ? null
-                                          : () async {
-                                              await cartController
-                                                  .updateQuantity(
-                                                    item.product_id,
-                                                    item.quantity + 1,
-                                                  );
-                                            },
+                                    Obx(() {
+                                      final stockLimited = cartController
+                                          .stockLimitedProducts
+                                          .contains(item.product_id);
+                                      final validationFailed =
+                                          _stockErrorProducts.contains(
+                                            item.product_id,
+                                          );
+                                      return stockLimited ||
+                                              validationFailed ||
+                                              item.exceedsStock
+                                          ? const Text(
+                                              insufficientStockMessage,
+                                              style: TextStyle(
+                                                color: Colors.red,
+                                              ),
+                                            )
+                                          : const SizedBox.shrink();
+                                    }),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      "Line total ₹${item.total.toStringAsFixed(2)}",
+                                      style: TextStyle(color: Colors.grey[700]),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    if (hasCombo)
+                                      const Text(
+                                        'Selected quantity',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    // Quantity
+                                    Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        _qtyBtn(
+                                          Icons.remove,
+                                          cartBusy
+                                              ? null
+                                              : () async {
+                                                  if (item.quantity > 1) {
+                                                    await cartController
+                                                        .updateQuantity(
+                                                          item.product_id,
+                                                          item.quantity - 1,
+                                                        );
+                                                  }
+                                                },
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          child: Text("${item.quantity}"),
+                                        ),
+                                        _qtyBtn(
+                                          Icons.add,
+                                          cartBusy
+                                              ? null
+                                              : () async {
+                                                  await cartController
+                                                      .updateQuantity(
+                                                        item.product_id,
+                                                        item.quantity + 1,
+                                                      );
+                                                },
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
+                          if (hasCombo) ...[
+                            const SizedBox(height: 10),
+                            _CartComboOffer(item: item),
+                          ],
                         ],
                       ),
                     ),
@@ -309,10 +378,10 @@ class _CartPageState extends State<CartPage> {
             _buildCouponSection(),
             SizedBox(height: 10),
             // ── PASS BANNER ────────────────────────────────────
-            _buildPassBanner(),
+            // _buildPassBanner(),
 
             // ── DELIVERY SCHEDULER ─────────────────────────────
-            _buildDeliveryScheduler(),
+            // _buildDeliveryScheduler(),
 
             // ── SUMMARY ────────────────────────────────────────
             Container(
@@ -325,11 +394,28 @@ class _CartPageState extends State<CartPage> {
               child: Column(
                 children: [
                   _row("Cart Total", cartTotal),
+                  if (productDiscount != null)
+                    _row(
+                      productDiscount.label,
+                      productDiscount.amount,
+                      valueColor: Colors.green.shade700,
+                    ),
                   _row("Delivery fee", delivery),
+                  if (feeError.value.isNotEmpty)
+                    Text(
+                      feeError.value,
+                      style: TextStyle(color: Colors.red.shade700),
+                    ),
                   const Divider(),
                   _row("Sub Total", subtotal),
-                  const Divider(),
-                  _row("Discount", -discount, valueColor: Colors.green),
+                  if (discount > 0) ...[
+                    const Divider(),
+                    _row(
+                      "Coupon discount",
+                      -discount,
+                      valueColor: Colors.green,
+                    ),
+                  ],
                   const Divider(),
                   _row("Total", finalAmount, bold: true),
                 ],
@@ -368,7 +454,7 @@ class _CartPageState extends State<CartPage> {
           // Toggle row
           Row(
             children: [
-              _scheduleToggleBtn('ASAP', Icons.bolt, 'Instant', '20–30 min'),
+              _scheduleToggleBtn('ASAP', Icons.bolt, 'Instant', '5–10 min'),
               const SizedBox(width: 8),
               _scheduleToggleBtn(
                 'SCHEDULED',
@@ -740,6 +826,9 @@ class _CartPageState extends State<CartPage> {
               "product": item.product_id,
               "name": item.product,
               "price": item.price,
+              "total": item.total,
+              "total_pieces": item.totalPieces,
+              "free_qty": item.freeQty,
               "quantity": item.quantity,
               "image": item.image,
             };
@@ -918,6 +1007,59 @@ class _CartPageState extends State<CartPage> {
             style: TextStyle(
               fontWeight: bold ? FontWeight.bold : FontWeight.normal,
               color: valueColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CartComboOffer extends StatelessWidget {
+  final CartItem item;
+
+  const _CartComboOffer({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    const offerGreen = Color(0xFF2E7D32);
+    final hasFreePieces = item.freeQty > 0;
+    final freePieces = item.freeQty == 1
+        ? '1 free piece'
+        : '${item.freeQty} free pieces';
+    final remainingPieces = item.addMoreForCombo;
+    final nextCombo = hasFreePieces ? 'another combo' : 'the combo';
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFC8E6C9)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.local_offer_outlined, color: offerGreen, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasFreePieces ? 'Combo applied' : 'Combo available',
+                  style: const TextStyle(
+                    color: offerGreen,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (hasFreePieces)
+                  Text(
+                    '${item.totalPieces} pieces total · $freePieces included',
+                  ),
+                if (remainingPieces > 0)
+                  Text('Add $remainingPieces more for $nextCombo'),
+              ],
             ),
           ),
         ],

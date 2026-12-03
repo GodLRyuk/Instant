@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:instant_delivery/models/order_product_discount.dart';
 import 'package:instant_delivery/services/checkout_error.dart';
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:flutter/material.dart';
@@ -48,10 +49,29 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   bool showAllItems = false;
   final RxBool isConfirmingOrder = false.obs;
-  final RxDouble estimatedDeliveryFee = 0.0.obs;
+  final _preview = Rxn<Map<String, dynamic>>();
+
+  double? _previewAmount(String field) =>
+      double.tryParse(_preview.value?[field]?.toString() ?? '');
+
+  Map<dynamic, dynamic> _lineFor(Map item) {
+    final lines = _preview.value?['items'];
+    if (lines is List) {
+      for (final line in lines.whereType<Map>()) {
+        if (line['product_id'] == item['product']) return line;
+      }
+    }
+    return item;
+  }
+
+  double get merchandiseSubtotal =>
+      _previewAmount('selling_subtotal') ?? widget.totalAmount;
+  final _productDiscount = Rxn<OrderProductDiscount>();
   final RxBool isFeeLoading = false.obs;
   final RxBool isAddressValidationComplete = false.obs;
   final RxString feeError = ''.obs;
+  final _stockErrorProducts = <int>{}.obs;
+  bool _stockValidationFailed = false;
   int _deliveryValidationRequest = 0;
 
   final TextEditingController _couponCtrl = TextEditingController();
@@ -66,27 +86,18 @@ class _CheckoutPageState extends State<CheckoutPage> {
     return '';
   }
 
-  double get _activeDiscount => _couponPreApplied
-      ? widget.discountAmount
-      : couponController.discountAmount.value;
+  double get _activeDiscount =>
+      _previewAmount('coupon_discount_amount') ??
+      (_couponPreApplied
+          ? widget.discountAmount
+          : couponController.discountAmount.value);
 
-  // ── Delivery fee — free if pass active and subtotal ≥ min ────────
-  double get deliveryCharge {
-    final subtotal = widget.totalAmount - _activeDiscount;
-    final minOrder = passController.freeDeliveryMinOrder.value;
-
-    if (passController.hasPass.value && subtotal >= minOrder) {
-      return 0.0; // free with pass — unchanged
-    }
-
-    return estimatedDeliveryFee
-        .value; // ✅ was: DeliveryCharge.calculate(subtotal)
-  }
+  double get deliveryCharge => _previewAmount('delivery_fee') ?? 0.0;
 
   double get finalAmount =>
-      (widget.totalAmount - _activeDiscount) + deliveryCharge;
+      _previewAmount('total_with_delivery') ?? subtotal - _activeDiscount;
 
-  double get subtotal => widget.totalAmount + deliveryCharge;
+  double get subtotal => merchandiseSubtotal + deliveryCharge;
 
   @override
   void initState() {
@@ -105,14 +116,19 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   Future<bool> _fetchDeliveryFee() async {
+    final requestId = ++_deliveryValidationRequest;
+    _preview.value = null;
+    _productDiscount.value = null;
+    _stockErrorProducts.clear();
+    _stockValidationFailed = false;
     final address = addressController.selectedAddress.value;
     if (address == null) {
+      isFeeLoading.value = false;
       isAddressValidationComplete.value = false;
       feeError.value = 'Please select a delivery address.';
       return false;
     }
 
-    final requestId = ++_deliveryValidationRequest;
     isFeeLoading.value = true;
     isAddressValidationComplete.value = false;
     feeError.value = '';
@@ -130,11 +146,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
       final res = await ApiService().validateOrder(
         items: apiItems,
         addressId: address.id,
+        couponCode: _activeCouponCode,
         currentLat: null,
         currentLng: null,
       );
 
-      if (requestId != _deliveryValidationRequest) return false;
+      if (!mounted || requestId != _deliveryValidationRequest) return false;
 
       final data = res['data'];
       if (res['statusCode'] != 200 || !_isOrderDeliverable(data)) {
@@ -142,10 +159,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
         return false;
       }
 
-      final deliveryFee = data is Map ? data['delivery_fee'] : null;
-      estimatedDeliveryFee.value = deliveryFee is num
-          ? deliveryFee.toDouble()
-          : double.tryParse(deliveryFee?.toString() ?? '') ?? 0.0;
+      if (data is Map) _preview.value = Map<String, dynamic>.from(data);
+      _productDiscount.value = OrderProductDiscount.fromValidation(data);
       isAddressValidationComplete.value = true;
       return true;
     } catch (error) {
@@ -162,8 +177,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   bool _isOrderDeliverable(dynamic data) {
+    if (isStockError(data)) return false;
     if (data is! Map) return true;
-    if (data['success'] == false || data['valid'] == false) return false;
+    if (data['success'] == false || data['valid'] == false) {
+      return false;
+    }
     final status = data['status']?.toString().toLowerCase();
     if (status == 'error' || status == 'failed' || status == 'unavailable') {
       return false;
@@ -185,12 +203,26 @@ class _CheckoutPageState extends State<CheckoutPage> {
     if (!mounted || requestId != _deliveryValidationRequest) return;
     final stockUnavailable = await refreshCartAfterStockError(data);
     if (!mounted || requestId != _deliveryValidationRequest) return;
-    estimatedDeliveryFee.value = 0.0;
+    _preview.value = null;
+    _stockValidationFailed = stockUnavailable;
+    if (stockUnavailable) {
+      final ids = stockErrorProductIds(data, {
+        for (final item in widget.items)
+          if (item['product'] is int)
+            item['product'] as int: item['name'] as String,
+      });
+      _stockErrorProducts.assignAll(ids);
+      if (ids.isEmpty) {
+        feeError.value = insufficientStockMessage;
+      } else if (!showAllItems &&
+          widget.items.skip(3).any((item) => ids.contains(item['product']))) {
+        setState(() => showAllItems = true);
+      }
+      return;
+    }
     feeError.value =
         checkoutApiMessage(data) ??
-        (stockUnavailable
-            ? 'An item is no longer available. Review your cart.'
-            : 'Delivery is unavailable for the selected address or cart items.');
+        'Delivery is unavailable for the selected address or cart items.';
   }
 
   @override
@@ -202,6 +234,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
   void _removeCoupon() {
     couponController.removeCoupon();
     _couponCtrl.clear();
+    _fetchDeliveryFee();
   }
 
   @override
@@ -217,6 +250,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
         showBackButton: true,
       ),
       body: Obx(() {
+        final productDiscount = _productDiscount.value;
+        final couponDiscount = _activeDiscount;
         return Column(
           children: [
             Expanded(
@@ -386,6 +421,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                   final item = showAllItems
                                       ? widget.items[index]
                                       : widget.items.take(3).toList()[index];
+                                  final line = _lineFor(item);
+                                  final freeQty = line['free_qty'] as int? ?? 0;
+                                  final pieces =
+                                      line['total_pieces'] ?? item['quantity'];
+                                  final charge = line['total'];
                                   final isLast =
                                       index ==
                                       (showAllItems
@@ -404,7 +444,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                               borderRadius:
                                                   BorderRadius.circular(10),
                                               child: Image.network(
-                                                item["image"],
+                                                item["image"]?.toString() ?? '',
                                                 width: 60,
                                                 height: 60,
                                                 fit: BoxFit.cover,
@@ -426,8 +466,20 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                                           FontWeight.w500,
                                                     ),
                                                   ),
+                                                  if (_stockErrorProducts
+                                                      .contains(
+                                                        item['product'],
+                                                      ))
+                                                    const Text(
+                                                      insufficientStockMessage,
+                                                      style: TextStyle(
+                                                        color: Colors.red,
+                                                      ),
+                                                    ),
                                                   Text(
-                                                    "Qty: ${item["quantity"]}",
+                                                    freeQty > 0
+                                                        ? '$pieces pieces (+$freeQty included)'
+                                                        : 'Qty: $pieces',
                                                     style: const TextStyle(
                                                       color: Colors.grey,
                                                     ),
@@ -435,13 +487,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
                                                 ],
                                               ),
                                             ),
-                                            Text(
-                                              "₹${item["price"] * item["quantity"]}",
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.green,
+                                            if (charge != null)
+                                              Text(
+                                                '₹$charge',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.green,
+                                                ),
                                               ),
-                                            ),
                                           ],
                                         ),
                                       ),
@@ -487,6 +540,23 @@ class _CheckoutPageState extends State<CheckoutPage> {
                           ),
 
                           const Divider(),
+
+                          if (productDiscount != null) ...[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(productDiscount.label),
+                                Text(
+                                  "₹${productDiscount.amount.toStringAsFixed(2)}",
+                                  style: TextStyle(
+                                    color: Colors.green.shade700,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
 
                           // Coupon section
                           if (!_couponPreApplied) ...[
@@ -593,7 +663,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                             Padding(
                               padding: const EdgeInsets.only(top: 6),
                               child: Text(
-                                "Add ₹${(passController.freeDeliveryMinOrder.value - (widget.totalAmount - _activeDiscount)).toStringAsFixed(0)} more for free delivery",
+                                "Add ₹${(passController.freeDeliveryMinOrder.value - (merchandiseSubtotal - _activeDiscount)).toStringAsFixed(0)} more for free delivery",
                                 style: const TextStyle(
                                   color: Colors.orange,
                                   fontSize: 12,
@@ -616,20 +686,22 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               ),
                             ],
                           ),
-                          const Divider(),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text("Discounted Price"),
-                              Text(
-                                "₹${couponController.discountAmount.value.toStringAsFixed(2)}",
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green,
+                          if (couponDiscount > 0) ...[
+                            const Divider(),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text("Coupon discount"),
+                                Text(
+                                  "₹${couponDiscount.toStringAsFixed(2)}",
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.green,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
+                          ],
                           const Divider(),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -698,6 +770,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               if (!isDeliverable ||
                                   !isAddressValidationComplete.value ||
                                   feeError.value.isNotEmpty) {
+                                if (_stockValidationFailed) return;
                                 AppSnackbar.show(
                                   "Delivery Unavailable",
                                   feeError.value.isNotEmpty
@@ -714,7 +787,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               Get.to(
                                 () => PaymentPage(
                                   totalAmount: finalAmount,
-                                  items: widget.items,
+                                  items: widget.items
+                                      .map(
+                                        (item) => {
+                                          'product': item['product'],
+                                          'quantity': item['quantity'],
+                                        },
+                                      )
+                                      .toList(),
                                   address:
                                       addressController.selectedAddress.value,
                                   couponCode: _activeCouponCode.isNotEmpty
@@ -787,7 +867,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
   Widget _buildPassBanner(double width) {
     // Has active pass
     if (passController.hasPass.value) {
-      final subtotal = widget.totalAmount - _activeDiscount;
+      final subtotal = merchandiseSubtotal - _activeDiscount;
       final minOrder = passController.freeDeliveryMinOrder.value;
       final qualifies = subtotal >= minOrder;
 
@@ -1035,8 +1115,11 @@ class _CheckoutPageState extends State<CheckoutPage> {
     }
     await couponController.applyCoupon(
       code: code,
-      orderTotal: widget.totalAmount,
+      orderTotal: merchandiseSubtotal,
     );
+    if (mounted && couponController.appliedCode.value.isNotEmpty) {
+      await _fetchDeliveryFee();
+    }
   }
 
   Widget _addressButton(String title, IconData icon, VoidCallback onTap) {

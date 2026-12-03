@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:instant_delivery/models/registration_model.dart';
 import 'package:instant_delivery/pages/auth/otp_page.dart';
 import 'package:instant_delivery/services/api_service.dart';
-import 'package:instant_delivery/widgets/buttons/custom_button.dart';
+import 'auth_page_layout.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -12,265 +12,257 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
-  final ApiService _apiService = ApiService();
-  final first_nameController = TextEditingController();
-  final last_nameController = TextEditingController();
-  final TextEditingController usernameController = TextEditingController();
-  final TextEditingController emailController = TextEditingController();
-  final TextEditingController passwordController = TextEditingController();
-  final TextEditingController phoneController = TextEditingController();
-  final TextEditingController addressController = TextEditingController();
-  final TextEditingController zipCodeController = TextEditingController();
-
-  String selectedRole = 'CUSTOMER';
-  bool isLoading = false;
+  final _apiService = ApiService();
+  final _firstName = TextEditingController();
+  final _lastName = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _username = TextEditingController();
+  final _phone = TextEditingController();
+  final _address = TextEditingController();
+  final _zipCode = TextEditingController();
   final Map<String, String> _fieldErrors = {};
+
+  bool _hidePassword = true;
+  bool _isLoading = false;
+
   @override
   void dispose() {
-    first_nameController.dispose();
-    last_nameController.dispose();
-    usernameController.dispose();
-    emailController.dispose();
-    passwordController.dispose();
-    phoneController.dispose();
-    addressController.dispose();
-    zipCodeController.dispose();
+    _firstName.dispose();
+    _lastName.dispose();
+    _email.dispose();
+    _password.dispose();
+    _username.dispose();
+    _phone.dispose();
+    _address.dispose();
+    _zipCode.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final double screenHeight = MediaQuery.of(context).size.height;
-    final double screenWidth = MediaQuery.of(context).size.width;
-    return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFF53D288), Color.fromARGB(255, 136, 198, 65)],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox(height: screenHeight * 0.10),
-                Text(
-                  "Registration",
-                  style: TextStyle(
-                    color: const Color.fromARGB(255, 255, 255, 255),
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                SizedBox(height: screenHeight * 0.04),
-                buildTextField("First Name", first_nameController),
-                buildTextField("Last Name", last_nameController),
-                buildTextField("Username", usernameController),
-                buildTextField("Email", emailController),
-                buildTextField(
-                  "Password",
-                  passwordController,
-                  isPassword: true,
-                ),
-                buildTextField("Phone", phoneController),
-                buildTextField("Address", addressController),
-                buildTextField("Zip Code", zipCodeController),
-                const SizedBox(height: 15),
-                CustomButton(
-                  text: "Register",
-                  color: Colors.black,
-                  isLoading: isLoading, // ✅ important
-                  onPressed: () async {
-                    if (isLoading) return;
-                    if (!_validateFields()) return;
-
-                    setState(() {
-                      isLoading = true;
-                    });
-
-                    try {
-                      final model = RegisterModel(
-                        first_name: first_nameController.text.trim(),
-                        last_name: last_nameController.text.trim(),
-                        username: usernameController.text.trim(),
-                        email: emailController.text.trim(),
-                        password: passwordController.text.trim(),
-                        phone: phoneController.text.trim(),
-                        address: addressController.text.trim(),
-                        role: "CUSTOMER",
-                        zip_code: zipCodeController.text
-                            .trim(), // Placeholder value
-                      );
-
-                      final result = await _apiService.register(model);
-
-                      if (!context.mounted) return;
-
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              OtpPage(email: result.email, phone: model.phone),
-                        ),
-                      );
-                    } catch (e) {
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            e.toString().replaceAll("Exception: ", ""),
-                          ),
-                        ),
-                      );
-                    } finally {
-                      if (mounted) {
-                        setState(() {
-                          isLoading = false;
-                        });
-                      }
-                    }
-                  },
-                ),
-
-                const SizedBox(height: 20),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      "Already have an account? ",
-                      style: TextStyle(
-                        color: const Color.fromARGB(
-                          255,
-                          255,
-                          255,
-                          255,
-                        ), // darker text for visibility
-                        fontSize: screenWidth * 0.04,
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.pop(context);
-                      },
-                      child: Text(
-                        "Login",
-                        style: TextStyle(
-                          color: const Color.fromARGB(
-                            255,
-                            0,
-                            121,
-                            181,
-                          ), // darker text for visibility
-                          fontSize: screenWidth * 0.04,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return AuthPageLayout(
+      title: 'Create Account',
+      subtitle: 'Step into a place where taste meets comfort and joy.',
+      child: _buildForm(),
     );
   }
 
-  Widget buildTextField(
-    String label,
-    TextEditingController controller, {
-    bool isPassword = false,
-  }) {
-    final errorText = _fieldErrors[label];
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(15),
-              border: errorText == null
-                  ? null
-                  : Border.all(color: Colors.red.shade700),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black12,
-                  blurRadius: 4,
-                  offset: Offset(0, 2),
+  Widget _buildForm() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _field(
+          'First Name',
+          _firstName,
+          Icons.person_outline,
+          keyboard: TextInputType.name,
+        ),
+        _field(
+          'Last Name',
+          _lastName,
+          Icons.person_outline,
+          keyboard: TextInputType.name,
+        ),
+        _field('Username', _username, Icons.alternate_email),
+        _field(
+          'Email Address',
+          _email,
+          Icons.mail_outline,
+          keyboard: TextInputType.emailAddress,
+        ),
+        _field('Enter Password', _password, Icons.lock_outline, password: true),
+        _field(
+          'Phone',
+          _phone,
+          Icons.phone_outlined,
+          keyboard: TextInputType.phone,
+        ),
+        _field(
+          'Address',
+          _address,
+          Icons.location_on_outlined,
+          keyboard: TextInputType.streetAddress,
+        ),
+        _field(
+          'Zip Code',
+          _zipCode,
+          Icons.pin_outlined,
+          keyboard: TextInputType.number,
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: AuthPageLayout.brandGreen,
+            foregroundColor: AuthPageLayout.ink,
+            minimumSize: const Size.fromHeight(56),
+            textStyle: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: _isLoading ? null : _submitRegistration,
+          child: _isLoading
+              ? const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text(
+                  'Create Account',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+        ),
+        const SizedBox(height: 12),
+        TextButton(
+          onPressed: _isLoading ? null : () => Navigator.pop(context),
+          style: TextButton.styleFrom(foregroundColor: AuthPageLayout.ink),
+          child: const Text.rich(
+            TextSpan(
+              text: 'Already have an account? ',
+              children: [
+                TextSpan(
+                  text: 'Log In',
+                  style: TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
             ),
-            child: TextField(
-              controller: controller,
-              obscureText: isPassword,
-              onChanged: (value) => _updateFieldError(label, value),
-              style: const TextStyle(color: Colors.black), // ✅ visible text
-              decoration: inputDecoration(label),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _field(
+    String label,
+    TextEditingController controller,
+    IconData icon, {
+    TextInputType? keyboard,
+    bool password = false,
+  }) {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(30),
+      borderSide: const BorderSide(color: Color(0xFFE6E8E9)),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              label,
+              style: const TextStyle(color: AuthPageLayout.ink, fontSize: 14),
             ),
           ),
-          if (errorText != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 12, top: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    color: Colors.red.shade700,
-                    size: 16,
+          Semantics(
+            label: label,
+            child: TextField(
+              controller: controller,
+              keyboardType: keyboard,
+              obscureText: password && _hidePassword,
+              autocorrect: !password,
+              enableSuggestions: !password,
+              onChanged: (value) => _updateFieldError(label, value),
+              style: const TextStyle(color: AuthPageLayout.ink),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: Colors.white,
+                prefixIcon: Icon(icon, size: 20),
+                prefixIconColor: const Color(0xFF565656),
+                suffixIcon: password
+                    ? IconButton(
+                        tooltip: _hidePassword
+                            ? 'Show password'
+                            : 'Hide password',
+                        icon: Icon(
+                          _hidePassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        onPressed: () =>
+                            setState(() => _hidePassword = !_hidePassword),
+                      )
+                    : null,
+                border: border,
+                enabledBorder: border,
+                focusedBorder: border.copyWith(
+                  borderSide: const BorderSide(
+                    color: AuthPageLayout.brandGreen,
+                    width: 2,
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      errorText,
-                      style: TextStyle(
-                        color: Colors.red.shade700,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 15,
+                ),
+                errorText: _fieldErrors[label],
               ),
             ),
+          ),
         ],
       ),
     );
   }
 
-  bool _validateFields() {
-    final fields = <String, String>{
-      'First Name': first_nameController.text,
-      'Last Name': last_nameController.text,
-      'Username': usernameController.text,
-      'Email': emailController.text,
-      'Password': passwordController.text,
-      'Phone': phoneController.text,
-      'Address': addressController.text,
-      'Zip Code': zipCodeController.text,
+  Future<void> _submitRegistration() async {
+    if (_isLoading) return;
+    final fields = {
+      'First Name': _firstName,
+      'Last Name': _lastName,
+      'Username': _username,
+      'Email Address': _email,
+      'Enter Password': _password,
+      'Phone': _phone,
+      'Address': _address,
+      'Zip Code': _zipCode,
     };
-    final errors = <String, String>{};
-
-    fields.forEach((label, value) {
-      final error = _fieldError(label, value);
-      if (error != null) errors[label] = error;
-    });
-
     setState(() {
-      _fieldErrors
-        ..clear()
-        ..addAll(errors);
+      _fieldErrors.clear();
+      fields.forEach((label, controller) {
+        final error = _fieldError(label, controller.text);
+        if (error != null) _fieldErrors[label] = error;
+      });
     });
-    return errors.isEmpty;
+    if (_fieldErrors.isNotEmpty) return;
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isLoading = true);
+    try {
+      final model = RegisterModel(
+        first_name: _firstName.text.trim(),
+        last_name: _lastName.text.trim(),
+        username: _username.text.trim(),
+        email: _email.text.trim(),
+        password: _password.text.trim(),
+        phone: _phone.text.trim(),
+        address: _address.text.trim(),
+        role: 'CUSTOMER',
+        zip_code: _zipCode.text.trim(),
+      );
+      final result = await _apiService.register(model);
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OtpPage(email: result.email, phone: model.phone),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _updateFieldError(String label, String value) {
@@ -300,13 +292,13 @@ class _RegisterPageState extends State<RegisterPage> {
           return 'Username cannot contain spaces.';
         }
         return null;
-      case 'Email':
+      case 'Email Address':
         if (trimmedValue.isEmpty) return 'Email is required.';
         if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(trimmedValue)) {
           return 'Enter a valid email address.';
         }
         return null;
-      case 'Password':
+      case 'Enter Password':
         if (trimmedValue.isEmpty) return 'Password is required.';
         if (trimmedValue.length < 8) {
           return 'Password must be at least 8 characters.';
@@ -329,14 +321,5 @@ class _RegisterPageState extends State<RegisterPage> {
       default:
         return null;
     }
-  }
-
-  InputDecoration inputDecoration(String label) {
-    return InputDecoration(
-      labelText: label,
-      labelStyle: const TextStyle(color: Colors.black54),
-      border: InputBorder.none, // ✅ remove default border
-      contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-    );
   }
 }

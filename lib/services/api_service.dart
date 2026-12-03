@@ -295,7 +295,7 @@ class ApiService {
       return response;
     } on DioException catch (e) {
       LogService.e("Add to cart error", error: e);
-      throw Exception(e);
+      rethrow;
     }
   }
 
@@ -522,6 +522,7 @@ class ApiService {
   Future<Map<String, dynamic>> validateOrder({
     required List items,
     required dynamic addressId,
+    String? couponCode,
     String? currentLat,
     String? currentLng,
   }) async {
@@ -530,6 +531,8 @@ class ApiService {
       data: {
         "items": items,
         "address_id": addressId,
+        if (couponCode != null && couponCode.isNotEmpty)
+          "coupon_code": couponCode,
         if (currentLat != null) "current_lat": double.tryParse(currentLat),
         if (currentLng != null) "current_lng": double.tryParse(currentLng),
       },

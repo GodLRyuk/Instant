@@ -6,6 +6,7 @@ import 'package:instant_delivery/controllers/coupon_controller.dart';
 import 'package:instant_delivery/controllers/pass_controller.dart';
 import 'package:instant_delivery/pages/cart/checkout_page.dart';
 import 'package:instant_delivery/services/api_service.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
 import 'package:instant_delivery/utils/delivery_charge.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
 
@@ -185,6 +186,17 @@ class _CartPageState extends State<CartPage> {
                                     fontSize: 16,
                                   ),
                                 ),
+                                Obx(() {
+                                  final stockLimited = cartController
+                                      .stockLimitedProducts
+                                      .contains(item.product_id);
+                                  return stockLimited || item.exceedsStock
+                                      ? const Text(
+                                          insufficientStockMessage,
+                                          style: TextStyle(color: Colors.red),
+                                        )
+                                      : const SizedBox.shrink();
+                                }),
                                 const SizedBox(height: 4),
                                 Text(
                                   "Price: ₹${item.price}",
@@ -671,6 +683,7 @@ class _CartPageState extends State<CartPage> {
 
           final items = cartController.cartItems.map((item) {
             return {
+              "product": item.product_id,
               "name": item.product,
               "price": item.price,
               "quantity": item.quantity,

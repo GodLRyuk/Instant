@@ -9,7 +9,7 @@ class Cart {
       items: (json['items'] as List)
           .map((item) => CartItem.fromJson(item))
           .toList(),
-      cartTotal: (json['cart_total'] as num).toDouble(),
+      cartTotal: double.parse(json['cart_total'].toString()),
     );
   }
 }
@@ -18,10 +18,17 @@ class CartItem {
   final int product_id;
   final String product;
   final int quantity;
+  final int freeQty;
+  final int addMoreForCombo;
   final double price;
   final double total; // ← was missing
-  final int totalStock; // ← fixed
+  final int? totalStock;
   final String? image;
+
+  final int? fulfilledQuantity;
+
+  int get totalPieces => fulfilledQuantity ?? quantity + freeQty;
+  bool get exceedsStock => totalStock != null && totalPieces > totalStock!;
 
   CartItem({
     required this.product_id,
@@ -29,8 +36,11 @@ class CartItem {
     required this.quantity,
     required this.price,
     required this.total,
-    required this.totalStock, // ← fixed
+    required this.totalStock,
     this.image,
+    this.freeQty = 0,
+    this.fulfilledQuantity,
+    this.addMoreForCombo = 0,
   });
 
   factory CartItem.fromJson(Map<String, dynamic> json) {
@@ -38,9 +48,12 @@ class CartItem {
       product_id: json['product_id'],
       product: json['product'],
       quantity: json['quantity'],
-      price: (json['price'] as num).toDouble(),
-      total: (json['total'] as num).toDouble(),
-      totalStock: json['total_stock'] ?? 0, // ← fixed, parsed here
+      freeQty: json['free_qty'] as int? ?? 0,
+      fulfilledQuantity: json['total_pieces'] as int?,
+      addMoreForCombo: json['add_more_for_combo'] as int? ?? 0,
+      price: double.parse(json['price'].toString()),
+      total: double.parse(json['total'].toString()),
+      totalStock: int.tryParse(json['total_stock'].toString()),
       image: json['image'],
     );
   }

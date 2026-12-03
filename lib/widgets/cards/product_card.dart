@@ -6,10 +6,15 @@ import 'package:get/get_navigation/src/extension_navigation.dart';
 import 'package:get/get_navigation/src/routes/transitions_type.dart';
 import 'package:get/get_state_manager/src/rx_flutter/rx_obx_widget.dart';
 import 'package:instant_delivery/controllers/wishlist_controller.dart';
+import 'package:instant_delivery/models/product_model.dart';
 import 'package:instant_delivery/pages/product/product_details_page.dart';
+import 'package:instant_delivery/widgets/cards/product_discount_badge.dart';
+import 'package:intl/intl.dart';
 
 class PromoProductCard extends StatelessWidget {
-  final dynamic product;
+  static final _priceFormat = NumberFormat('0.##', 'en_IN');
+
+  final ProductModel product;
   final WishlistController wishlistController;
 
   const PromoProductCard({
@@ -21,18 +26,8 @@ class PromoProductCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final double price = (product.price as num).toDouble();
-
-    double discountedPrice = price;
-    try {
-      final dynamic dp = (product as dynamic).discounted_price;
-      if (dp != null) discountedPrice = (dp as num).toDouble();
-    } catch (_) {}
-
-    final bool hasDiscount = discountedPrice < price;
-    final int discountPct = hasDiscount
-        ? ((1 - discountedPrice / price) * 100).round()
-        : 0;
+    final hasDiscount = product.hasDiscount;
+    final comboLabel = product.comboLabel;
 
     return GestureDetector(
       onTap: () => Get.to(
@@ -79,23 +74,8 @@ class PromoProductCard extends StatelessWidget {
                     Positioned(
                       top: 6,
                       left: 6,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: screenWidth * 0.012,
-                          vertical: screenWidth * 0.006,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.red.shade500,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          "-$discountPct%",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: screenWidth < 360 ? 8 : 9,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                      child: ProductDiscountBadge(
+                        discountPercent: product.discountPercent,
                       ),
                     ),
                   Positioned(
@@ -173,7 +153,7 @@ class PromoProductCard extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            '₹${discountedPrice.toStringAsFixed(0)}',
+                            '₹${_priceFormat.format(product.price)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -189,7 +169,7 @@ class PromoProductCard extends StatelessWidget {
                             child: Padding(
                               padding: EdgeInsets.only(bottom: 0.5),
                               child: Text(
-                                '₹${price.toStringAsFixed(0)}',
+                                '₹${_priceFormat.format(product.originalPrice)}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -203,6 +183,16 @@ class PromoProductCard extends StatelessWidget {
                         ],
                       ],
                     ),
+                    if (comboLabel != null)
+                      Text(
+                        comboLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.green,
+                        ),
+                      ),
                     SizedBox(height: 1),
                     Text(
                       product.name,

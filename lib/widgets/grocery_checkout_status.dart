@@ -3,7 +3,9 @@ import 'package:get/get.dart';
 import 'package:instant_delivery/controllers/payment_controller.dart';
 
 class GroceryCheckoutStatus extends StatefulWidget {
-  const GroceryCheckoutStatus({super.key});
+  const GroceryCheckoutStatus({super.key, this.recheckExpired = false});
+
+  final bool recheckExpired;
 
   @override
   State<GroceryCheckoutStatus> createState() => _GroceryCheckoutStatusState();
@@ -18,7 +20,17 @@ class _GroceryCheckoutStatusState extends State<GroceryCheckoutStatus> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      await controller.restoreCheckout();
+      await controller.restoreCheckout(
+        dismissClosedCheckout: widget.recheckExpired,
+      );
+      if (!mounted) return;
+      final expiry = controller.paymentExpiresAt.value;
+      if (widget.recheckExpired &&
+          controller.checkoutStatus.value == 'PENDING' &&
+          expiry != null &&
+          !expiry.isAfter(DateTime.now())) {
+        await controller.recheckCheckout(dismissClosedCheckout: true);
+      }
       if (mounted) setState(() => restored = true);
     });
   }
@@ -30,10 +42,17 @@ class _GroceryCheckoutStatusState extends State<GroceryCheckoutStatus> {
     final reference = controller.cashfreeReference.value;
     final expiry = controller.paymentExpiresAt.value;
     final message = controller.statusMessage.value;
+    final checkoutError = controller.checkoutLaunchError.value;
     final isLoading = controller.isLoading.value;
     final canRecheck = controller.hasCheckout;
 
     final (title, description, icon, accent) = switch (status) {
+      'EXPIRED' => (
+        'Checkout expired',
+        'You can start a new payment.',
+        Icons.event_busy_rounded,
+        const Color(0xFF46566C),
+      ),
       'FAILED' => (
         'Checkout closed',
         'Payment failed.',
@@ -59,8 +78,10 @@ class _GroceryCheckoutStatusState extends State<GroceryCheckoutStatus> {
         const Color(0xFF963D40),
       ),
       _ => (
-        'Payment confirmation pending',
-        null,
+        checkoutError.isEmpty
+            ? 'Check your payment'
+            : 'Cashfree checkout interrupted',
+        checkoutError.isEmpty ? null : checkoutError,
         Icons.hourglass_top_rounded,
         const Color(0xFF146344),
       ),
@@ -156,6 +177,13 @@ class _GroceryCheckoutStatusState extends State<GroceryCheckoutStatus> {
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: const Color(0xFF394553),
                     ),
+                  ),
+                ],
+                if (controller.canResumeCheckout) ...[
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: isLoading ? null : controller.resumeCheckout,
+                    child: const Text('Resume payment'),
                   ),
                 ],
                 if (canRecheck) ...[

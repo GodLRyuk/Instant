@@ -623,7 +623,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  "Qty: ${item['quantity'] ?? 0}",
+                  (item['free_qty'] ?? 0) > 0
+                      ? "Qty: ${item['total_pieces']} (+${item['free_qty']} included)"
+                      : "Qty: ${item['total_pieces'] ?? item['quantity'] ?? 0}",
                   style: TextStyle(color: Colors.grey[600], fontSize: 12),
                 ),
               ],

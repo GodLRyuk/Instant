@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:instant_delivery/models/cart_model.dart';
 import 'package:instant_delivery/services/api_service.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
 
 class CartController extends GetxController {
   var isLoading = false.obs;
@@ -13,6 +14,7 @@ class CartController extends GetxController {
   var cartItems = [].obs;
   var isUpdating = false.obs;
   final isMutating = false.obs;
+  final stockLimitedProducts = <int>{}.obs;
   final ApiService _apiService = ApiService();
 
   /// Add product to cart.
@@ -24,7 +26,12 @@ class CartController extends GetxController {
     try {
       final data = await _apiService.addToCart(productId, quantity);
 
+      if (isStockError(data.data)) {
+        stockLimitedProducts.add(productId);
+        return false;
+      }
       if (data.statusCode == 200) {
+        stockLimitedProducts.remove(productId);
         AppSnackbar.show(
           "Success",
           data.data["message"] ?? "Added to cart",
@@ -50,17 +57,12 @@ class CartController extends GetxController {
         return false; // ❌ non-200 status
       }
     } on DioException catch (e) {
-      String errorMessage = "Something went wrong";
-
-      if (e.response != null) {
-        final responseData = e.response!.data;
-        if (responseData is Map) {
-          errorMessage =
-              responseData["error"] ?? responseData["message"] ?? errorMessage;
-        } else if (responseData is String) {
-          errorMessage = responseData;
-        }
+      final data = checkoutClientErrorData(e);
+      if (isStockError(data)) {
+        stockLimitedProducts.add(productId);
+        return false;
       }
+      final errorMessage = checkoutApiMessage(data) ?? "Failed to add to cart";
 
       AppSnackbar.show(
         "Error",
@@ -95,6 +97,7 @@ class CartController extends GetxController {
     isMutating.value = true;
     try {
       await ApiService().removeCartItems(productId);
+      stockLimitedProducts.remove(productId);
       cartItems.removeWhere((item) => item.product_id == productId);
       await fetchCart();
       return true;
@@ -107,20 +110,52 @@ class CartController extends GetxController {
 
   Future<bool> updateQuantity(int productId, int quantity) async {
     if (isMutating.value) return false;
+    final item = cartItems
+        .whereType<CartItem>()
+        .where((item) => item.product_id == productId)
+        .firstOrNull;
+    final stock = item?.totalStock;
+    if (item != null &&
+        stock != null &&
+        quantity > item.quantity &&
+        quantity > stock) {
+      stockLimitedProducts.add(productId);
+      return false;
+    }
+
     isMutating.value = true;
     try {
       isUpdating.value = true;
       final response = await ApiService().UpdateCartItems(productId, quantity);
+      if (isStockError(response?.data)) {
+        stockLimitedProducts.add(productId);
+        await refreshCartAfterStockError(response.data);
+        return false;
+      }
       await Future.delayed(const Duration(seconds: 2));
       if (response != null && response.statusCode == 200) {
         await fetchCart();
+        stockLimitedProducts.remove(productId);
         return true;
       } else {
         AppSnackbar.show("Error", "Failed to update cart");
         return false;
       }
-    } catch (e) {
-      AppSnackbar.show("Error", e.toString());
+    } on DioException catch (e) {
+      final data = checkoutClientErrorData(e);
+      if (isStockError(data)) {
+        stockLimitedProducts.add(productId);
+        await refreshCartAfterStockError(data);
+        return false;
+      }
+      AppSnackbar.show(
+        "Error",
+        checkoutApiMessage(data) ?? "Failed to update cart",
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    } catch (_) {
+      AppSnackbar.show("Error", "Failed to update cart");
       return false;
     } finally {
       isUpdating.value = false;

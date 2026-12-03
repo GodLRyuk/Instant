@@ -112,6 +112,13 @@ class OrderPage extends StatelessWidget {
               ? (items[0]['product_name'] ?? '')
               : '';
 
+          final totalPieces = items.fold<int>(
+            0,
+            (int count, item) =>
+                count +
+                ((item['total_pieces'] ?? item['quantity'] ?? 0) as int),
+          );
+
           Color statusColor = getStatusColor(status);
 
           return Container(
@@ -136,57 +143,34 @@ class OrderPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  /// TOP ROW
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.blue.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(
-                              Icons.inventory_2,
-                              size: 18,
-                              color: Colors.blue,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            "Order $productName",
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.blue.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.inventory_2,
+                          size: 18,
+                          color: Colors.blue,
+                        ),
                       ),
-
-                      /// STATUS BADGE
-                      // Container(
-                      //   padding: const EdgeInsets.symmetric(
-                      //     horizontal: 12,
-                      //     vertical: 6,
-                      //   ),
-                      //   decoration: BoxDecoration(
-                      //     color: statusColor,
-                      //     borderRadius: BorderRadius.circular(30),
-                      //   ),
-                      //   child: Text(
-                      //     order['order_status'].toUpperCase(),
-                      //     style: TextStyle(
-                      //       color: Colors.black,
-                      //       fontWeight: FontWeight.w700,
-                      //       fontSize: 11,
-                      //       letterSpacing: 0.5,
-                      //     ),
-                      //   ),
-                      // ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          totalPieces > 0
+                              ? 'Order $productName · $totalPieces pcs'
+                              : 'Order $productName',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
 
@@ -213,11 +197,13 @@ class OrderPage extends StatelessWidget {
                         color: Colors.grey.shade600,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        "Placed on $date",
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 13,
+                      Expanded(
+                        child: Text(
+                          "Placed on $date",
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
                     ],
@@ -232,29 +218,33 @@ class OrderPage extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      TextButton.icon(
-                        onPressed: () {
-                          Get.to(() => OrderDetailPage(orderId: orderId));
-                        },
-                        icon: const Icon(Icons.visibility_outlined, size: 18),
-                        label: const Text("View Details"),
+                      Flexible(
+                        child: TextButton.icon(
+                          onPressed: () {
+                            Get.to(() => OrderDetailPage(orderId: orderId));
+                          },
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          label: const Text("View Details"),
+                        ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
-                        child: Text(
-                          order['order_status'].toUpperCase(),
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11,
-                            letterSpacing: 0.5,
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusColor,
+                            borderRadius: BorderRadius.circular(30),
+                          ),
+                          child: Text(
+                            order['order_status'].toUpperCase(),
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11,
+                              letterSpacing: 0.5,
+                            ),
                           ),
                         ),
                       ),

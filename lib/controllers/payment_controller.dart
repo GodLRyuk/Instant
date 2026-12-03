@@ -22,17 +22,26 @@ class PaymentController extends GetxController {
   final cashfreeReference = ''.obs;
   final checkoutStatus = ''.obs;
   final statusMessage = ''.obs;
+  final checkoutLaunchError = ''.obs;
+  final payableAmount = Rxn<double>();
   final paymentExpiresAt = Rxn<DateTime>();
 
   final ApiService _apiService = ApiService();
   String? _checkoutKey;
+  String? _paymentSessionId;
+
+  bool get canResumeCheckout =>
+      checkoutStatus.value == 'PENDING' &&
+      checkoutLaunchError.value.isNotEmpty &&
+      _paymentSessionId != null;
 
   bool get hasCheckout =>
       cashfreeReference.value.isNotEmpty &&
       checkoutStatus.value != 'FAILED' &&
+      checkoutStatus.value != 'EXPIRED' &&
       checkoutStatus.value != 'REFUNDED';
 
-  Future<void> restoreCheckout() async {
+  Future<void> restoreCheckout({bool dismissClosedCheckout = false}) async {
     if (isLoading.value) return;
     isLoading.value = true;
     try {
@@ -41,8 +50,13 @@ class PaymentController extends GetxController {
       final key = userId == null || userId <= 0
           ? null
           : 'grocery_checkout.${AppConfig.baseUrl}.$userId';
-      if (_checkoutKey == key && checkoutReady.value) return;
+      if (_checkoutKey == key && checkoutReady.value) {
+        if (dismissClosedCheckout) _dismissClosedCheckout();
+        return;
+      }
       _checkoutKey = key;
+      _paymentSessionId = null;
+      checkoutLaunchError.value = '';
       final saved = key == null ? null : prefs.getString(key);
       final checkout = saved == null ? const {} : jsonDecode(saved) as Map;
       cashfreeReference.value = checkout['reference'] as String? ?? '';
@@ -50,11 +64,24 @@ class PaymentController extends GetxController {
         checkout['expires_at'] as String? ?? '',
       );
       checkoutStatus.value = cashfreeReference.value.isEmpty ? '' : 'PENDING';
+      payableAmount.value = double.tryParse(
+        checkout['amount']?.toString() ?? '',
+      );
       statusMessage.value = '';
       checkoutReady.value = true;
     } finally {
       isLoading.value = false;
     }
+  }
+
+  void _dismissClosedCheckout() {
+    final status = checkoutStatus.value;
+    if (status != 'FAILED' && status != 'EXPIRED') return;
+    cashfreeReference.value = '';
+    checkoutStatus.value = '';
+    statusMessage.value = '';
+    paymentExpiresAt.value = null;
+    payableAmount.value = null;
   }
 
   Future<void> processPayment({
@@ -71,6 +98,7 @@ class PaymentController extends GetxController {
     String? scheduledSlotEnd,
   }) async {
     if (isLoading.value || hasCheckout) return;
+    payableAmount.value = null;
     isLoading.value = true;
     try {
       if (paymentMethod != 'COD' && _checkoutKey == null) {
@@ -81,6 +109,7 @@ class PaymentController extends GetxController {
       final validation = await _apiService.validateOrder(
         items: items,
         addressId: address.id,
+        couponCode: couponCode,
         currentLat: currentLat,
         currentLng: currentLng,
       );
@@ -110,6 +139,9 @@ class PaymentController extends GetxController {
 
       final data = created['data'];
       final orderData = data is Map ? data : const {};
+      payableAmount.value = double.tryParse(
+        orderData['amount']?.toString() ?? '',
+      );
       if (paymentMethod == 'COD') {
         _showOrderPlaced(
           int.tryParse('${orderData['order_id'] ?? orderData['id']}'),
@@ -134,8 +166,10 @@ class PaymentController extends GetxController {
       }
 
       cashfreeReference.value = reference;
-      checkoutStatus.value = 'PENDING';
+      checkoutStatus.value = '';
       statusMessage.value = '';
+      checkoutLaunchError.value = '';
+      _paymentSessionId = session == null || session.isEmpty ? null : session;
       final expiry =
           orderData['payment_expires_at'] ?? cashfree['payment_expires_at'];
       paymentExpiresAt.value = DateTime.tryParse(expiry?.toString() ?? '');
@@ -143,18 +177,22 @@ class PaymentController extends GetxController {
       final key = _checkoutKey!;
       if (!await prefs.setString(
         key,
-        jsonEncode({'reference': reference, 'expires_at': expiry?.toString()}),
+        jsonEncode({
+          'reference': reference,
+          'expires_at': expiry?.toString(),
+          'amount': payableAmount.value,
+        }),
       )) {
         throw StateError('Could not save checkout reference');
       }
-      if (session == null || session.isEmpty) {
-        statusMessage.value =
-            'We couldn’t open Cashfree. Check this checkout before trying again.';
+      if (_paymentSessionId == null) {
+        checkoutStatus.value = 'PENDING';
+        checkoutLaunchError.value =
+            'The server didn’t return a Cashfree payment session.';
         return;
       }
 
-      await CashfreeCheckout.pay(orderId: reference, paymentSessionId: session);
-      await _verifyCheckout();
+      await _openCheckout(_paymentSessionId!);
     } on DioException catch (error) {
       await _showCheckoutError(checkoutClientErrorData(error));
     } catch (_) {
@@ -166,11 +204,49 @@ class PaymentController extends GetxController {
     }
   }
 
-  Future<void> recheckCheckout() async {
+  Future<void> resumeCheckout() async {
+    final session = _paymentSessionId;
+    if (isLoading.value || !canResumeCheckout || session == null) return;
+    isLoading.value = true;
+    try {
+      await _verifyCheckout();
+      if (!canResumeCheckout || statusMessage.value.isNotEmpty) return;
+      final expiry = paymentExpiresAt.value;
+      if (expiry != null && !expiry.isAfter(DateTime.now())) {
+        statusMessage.value =
+            'The checkout window ended. Check your payment status for updates.';
+        return;
+      }
+      await _openCheckout(session);
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  Future<void> _openCheckout(String session) async {
+    checkoutStatus.value = '';
+    checkoutLaunchError.value = '';
+    final checkout = await CashfreeCheckout.pay(
+      orderId: cashfreeReference.value,
+      paymentSessionId: session,
+    );
+    await _verifyCheckout();
+    if (cashfreeReference.value.isNotEmpty && checkoutStatus.value.isEmpty) {
+      checkoutStatus.value = 'PENDING';
+    }
+    if (checkoutStatus.value == 'PENDING' && checkout.errorMessage != null) {
+      final message = checkout.errorMessage!.trim();
+      checkoutLaunchError.value =
+          message.isEmpty ? 'Cashfree checkout ended with an error.' : message;
+    }
+  }
+
+  Future<void> recheckCheckout({bool dismissClosedCheckout = false}) async {
     if (isLoading.value || !hasCheckout) return;
     isLoading.value = true;
     try {
       await _verifyCheckout();
+      if (dismissClosedCheckout) _dismissClosedCheckout();
     } finally {
       isLoading.value = false;
     }
@@ -197,6 +273,7 @@ class PaymentController extends GetxController {
       'PAID',
       'PENDING',
       'FAILED',
+      'EXPIRED',
       'REFUND_PENDING',
       'REFUNDED',
       'REFUND_FAILED',
@@ -217,8 +294,11 @@ class PaymentController extends GetxController {
             'Your payment was received. Check again for your order.';
         return;
       case 'FAILED':
+      case 'EXPIRED':
       case 'REFUNDED':
         checkoutStatus.value = status!;
+        _paymentSessionId = null;
+        checkoutLaunchError.value = '';
         await _forgetSavedCheckout();
         return;
       case 'REFUND_PENDING':
@@ -244,6 +324,8 @@ class PaymentController extends GetxController {
     await _forgetSavedCheckout();
     cashfreeReference.value = '';
     checkoutStatus.value = '';
+    _paymentSessionId = null;
+    checkoutLaunchError.value = '';
     statusMessage.value = '';
     paymentExpiresAt.value = null;
   }
@@ -262,7 +344,9 @@ class PaymentController extends GetxController {
   void _showOrderPlaced(int? orderId) {
     AppSnackbar.show(
       'Order placed',
-      'Your order was placed successfully.',
+      payableAmount.value == null
+          ? 'Your order was placed successfully.'
+          : 'Order total ₹${payableAmount.value!.toStringAsFixed(2)}',
       snackPosition: SnackPosition.TOP,
     );
     Get.offAll(() => const MainNavigation(initialIndex: 1));

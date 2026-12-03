@@ -65,13 +65,20 @@ class _PaymentPageState extends State<PaymentPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text("${widget.items.length} items"),
-                Text(
-                  "₹${widget.totalAmount}",
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.green,
-                  ),
-                ),
+                Obx(() {
+                  final amount =
+                      (paymentController.hasCheckout
+                          ? paymentController.payableAmount.value
+                          : null) ??
+                      widget.totalAmount;
+                  return Text(
+                    '₹${amount.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.green,
+                    ),
+                  );
+                }),
               ],
             ),
           ),
@@ -144,7 +151,7 @@ class _PaymentPageState extends State<PaymentPage> {
             }),
           ),
 
-          const GroceryCheckoutStatus(),
+          const GroceryCheckoutStatus(recheckExpired: true),
 
           /// 🟢 PAY BUTTON
           Container(

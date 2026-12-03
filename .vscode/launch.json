@@ -13,14 +13,14 @@
             ]
         },
         {
-            "name": "instant_delivery (prod flavor, Cashfree sandbox)",
+            "name": "instant_delivery (prod flavor, Cashfree production)",
             "request": "launch",
             "type": "dart",
             "flutterMode": "debug",
             "args": [
                 "--flavor", "prod",
                 "--dart-define", "APP_ENV=prod",
-                "--dart-define", "CASHFREE_ENV=sandbox"
+                "--dart-define", "CASHFREE_ENV=production"
             ]
         },
         {

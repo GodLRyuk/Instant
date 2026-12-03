@@ -8,6 +8,8 @@ import 'package:instant_delivery/widgets/branding/branding.dart';
 import 'package:instant_delivery/widgets/app_snackbar.dart';
 import 'package:instant_delivery/widgets/navigation/custom_app_bar.dart';
 import 'package:instant_delivery/widgets/skeleton_loader.dart';
+import 'package:instant_delivery/widgets/cards/product_discount_badge.dart';
+import 'package:intl/intl.dart';
 
 // ── Design tokens ─────────────────────────────────────────────────
 const _kPrimary = Color(0xFF1DB954); // vivid green
@@ -16,7 +18,6 @@ const _kSurface = Color(0xFFFFFFFF);
 const _kTextPrimary = Color(0xFF111827);
 const _kTextMuted = Color(0xFF6B7280);
 const _kBorder = Color(0xFFE5E7EB);
-const _kDiscountBlue = Color(0xFF1D8FE1);
 const _kStar = Color(0xFFFFB800);
 const _kGroupBg = Color(0xFFF3FBF6); // light green bg for selected left tab
 
@@ -263,7 +264,7 @@ class _AllProductsPageState extends State<AllProductsPage> {
   bool _matchesPriceRange(dynamic product, Set<String> ranges) {
     double price;
     try {
-      price = (product.discounted_price as num).toDouble();
+      price = (product.price as num).toDouble();
     } catch (_) {
       return true; // can't determine price — don't hide the product
     }
@@ -1085,30 +1086,28 @@ class _FilterSheetState extends State<_FilterSheet> {
 
 // ── Product card (grid style) ───────────────────────────────────────
 class _ProductCard extends StatelessWidget {
-  final dynamic product;
+  static final _priceFormat = NumberFormat('0.##', 'en_IN');
+
+  final ProductModel product;
 
   const _ProductCard({required this.product});
 
   @override
   Widget build(BuildContext context) {
-    final int stock = (product.stock ?? 0) as int;
+    final int stock = product.stock ?? 0;
     final bool isOutOfStock = stock == 0;
     final bool isLowStock = !isOutOfStock && stock <= 5;
     final int batteryLevel = (stock / 5).ceil().clamp(1, 6);
 
-    final double originalPrice = (product.price as num).toDouble();
-    final double discountedPrice = (product.discounted_price as num).toDouble();
-    final bool hasDiscount = discountedPrice < originalPrice;
-    final double savedAmount = originalPrice - discountedPrice;
-    final int discountPct = hasDiscount
-        ? ((1 - discountedPrice / originalPrice) * 100).round()
-        : 0;
+    final bool hasDiscount = product.hasDiscount;
 
     final double rating = (_tryGet(product, 'rating') as num?)?.toDouble() ?? 0;
     final int reviewCount =
         (_tryGet(product, 'reviewCount') as num?)?.toInt() ?? 0;
     final String deliveryTime =
         (_tryGet(product, 'deliveryTime') as String?) ?? "15-30 mins";
+
+    final String? comboLabel = product.comboLabel;
 
     return GestureDetector(
       onTap: () => Get.to(() => ProductDetailsPage(product: product)),
@@ -1148,6 +1147,46 @@ class _ProductCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (hasDiscount || comboLabel != null)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      right: 30,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (hasDiscount)
+                            ProductDiscountBadge(
+                              discountPercent: product.discountPercent,
+                            ),
+                          if (hasDiscount && comboLabel != null)
+                            const SizedBox(height: 3),
+                          if (comboLabel != null)
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEAF8EE),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 3,
+                                ),
+                                child: Text(
+                                  comboLabel,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                    color: _kPrimaryDark,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   Positioned(
                     bottom: 28,
                     left: 0,
@@ -1253,7 +1292,7 @@ class _ProductCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                "₹${discountedPrice.toStringAsFixed(0)}",
+                "₹${_priceFormat.format(product.price)}",
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
@@ -1265,7 +1304,7 @@ class _ProductCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 1.5),
                   child: Text(
-                    "₹${originalPrice.toStringAsFixed(0)}",
+                    "₹${_priceFormat.format(product.originalPrice)}",
                     style: TextStyle(
                       fontSize: 10,
                       color: Colors.grey.shade400,
@@ -1276,21 +1315,6 @@ class _ProductCard extends StatelessWidget {
               ],
             ],
           ),
-
-          if (hasDiscount)
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Text(
-                discountPct > 0 && discountPct < 100
-                    ? "$discountPct% OFF"
-                    : "₹${savedAmount.toStringAsFixed(0)} OFF",
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: _kDiscountBlue,
-                ),
-              ),
-            ),
 
           const SizedBox(height: 3),
 

@@ -10,6 +10,7 @@ import 'package:instant_delivery/pages/cart/cart_page.dart';
 import 'package:instant_delivery/pages/cart/checkout_page.dart';
 import 'package:instant_delivery/pages/product/all_products.dart';
 import 'package:instant_delivery/services/api_service.dart';
+import 'package:instant_delivery/services/checkout_error.dart';
 import 'package:instant_delivery/widgets/branding/branding.dart';
 import 'package:instant_delivery/widgets/cards/category_card.dart';
 import 'package:instant_delivery/widgets/cards/product_card.dart';
@@ -34,6 +35,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   late ProductController newArrivalController;
   final CategoryController categoryController = Get.put(CategoryController());
   RxInt quantity = 1.obs;
+  final _quantityStockLimit = false.obs;
   Rx<dynamic> currentProduct = Rx(null);
   final ProductController controller = Get.find();
   RxDouble averageRating = 0.0.obs;
@@ -153,15 +155,14 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
             {
               "product": product.id,
               "name": product.name,
-              "price": product.discounted_price,
+              "price": product.price,
               "quantity": quantity.value,
               "image": product.image,
             },
           ];
           Get.to(
             () => CheckoutPage(
-              totalAmount:
-                  (product.discounted_price as num).toDouble() * quantity.value,
+              totalAmount: (product.price as num).toDouble() * quantity.value,
               items: items,
               appliedCouponCode: '',
               discountAmount: 0.0,
@@ -230,6 +231,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     await Future.delayed(const Duration(milliseconds: 100));
     currentProduct.value = product;
     quantity.value = 1;
+    _quantityStockLimit.value = false;
 
     _scrollController.animateTo(
       0,
@@ -319,6 +321,17 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    Obx(() {
+                      final selectedLimit = _quantityStockLimit.value;
+                      final cartLimit = cartController.stockLimitedProducts
+                          .contains(product.id);
+                      return stock <= 0 || selectedLimit || cartLimit
+                          ? const Text(
+                              insufficientStockMessage,
+                              style: TextStyle(color: Colors.red),
+                            )
+                          : const SizedBox.shrink();
+                    }),
                     const SizedBox(height: 6),
                     Obx(() {
                       return Row(
@@ -341,7 +354,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                     Row(
                       children: [
                         Text(
-                          "₹${product.discounted_price}",
+                          "₹${product.price}",
                           style: TextStyle(
                             fontSize: width * 0.05,
                             color: Colors.green,
@@ -350,7 +363,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          "₹${product.price}",
+                          "₹${product.mrp ?? product.price}",
                           style: const TextStyle(
                             decoration: TextDecoration.lineThrough,
                             color: Colors.grey,
@@ -382,6 +395,12 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
 
               SizedBox(height: height * 0.015),
 
+              if (product.comboLabel != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Chip(label: Text(product.comboLabel!)),
+                ),
+
               /// UNIT
               Container(
                 margin: EdgeInsets.symmetric(horizontal: width * 0.04),
@@ -406,54 +425,53 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
               SizedBox(height: height * 0.015),
 
               /// QUANTITY
-              stock == 0
-                  ? const Center(
-                      child: Text(
-                        "Out of Stock",
-                        style: TextStyle(
-                          color: Colors.red,
-                          fontWeight: FontWeight.bold,
+              if (stock > 0)
+                Container(
+                  margin: EdgeInsets.symmetric(horizontal: width * 0.04),
+                  padding: EdgeInsets.all(width * 0.04),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        "Quantity",
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Obx(
+                        () => Row(
+                          children: [
+                            IconButton(
+                              onPressed: () {
+                                if (quantity.value > 1) {
+                                  quantity.value--;
+                                  _quantityStockLimit.value = false;
+                                  cartController.stockLimitedProducts.remove(
+                                    product.id,
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.remove),
+                            ),
+                            Text(quantity.value.toString()),
+                            IconButton(
+                              onPressed: () {
+                                if (quantity.value < stock) {
+                                  quantity.value++;
+                                } else {
+                                  _quantityStockLimit.value = true;
+                                }
+                              },
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
                         ),
                       ),
-                    )
-                  : Container(
-                      margin: EdgeInsets.symmetric(horizontal: width * 0.04),
-                      padding: EdgeInsets.all(width * 0.04),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            "Quantity",
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Obx(
-                            () => Row(
-                              children: [
-                                IconButton(
-                                  onPressed: () {
-                                    if (quantity.value > 1) quantity.value--;
-                                  },
-                                  icon: const Icon(Icons.remove),
-                                ),
-                                Text(quantity.value.toString()),
-                                IconButton(
-                                  onPressed: () {
-                                    if (quantity.value < stock) {
-                                      quantity.value++;
-                                    }
-                                  },
-                                  icon: const Icon(Icons.add),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    ],
+                  ),
+                ),
 
               SizedBox(height: height * 0.015),
 
@@ -531,9 +549,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                                       ),
                                     )
                                   : Text(
-                                      outOfStock
-                                          ? "Out of Stock"
-                                          : added
+                                      added && !outOfStock
                                           ? "Go to Cart"
                                           : "Add to Cart",
                                       style: TextStyle(
@@ -1031,7 +1047,7 @@ class _BuyNowScheduleSheetState extends State<_BuyNowScheduleSheet> {
                     const Spacer(),
                     // Price summary
                     Text(
-                      '₹${((widget.product.discounted_price as num) * widget.quantity).toStringAsFixed(0)}',
+                      '₹${((widget.product.price as num) * widget.quantity).toStringAsFixed(0)}',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -1054,12 +1070,7 @@ class _BuyNowScheduleSheetState extends State<_BuyNowScheduleSheet> {
                       // ── TOGGLE ──
                       Row(
                         children: [
-                          _toggleBtn(
-                            'ASAP',
-                            Icons.bolt,
-                            'Instant',
-                            '20–30 min',
-                          ),
+                          _toggleBtn('ASAP', Icons.bolt, 'Instant', '5-10 min'),
                           const SizedBox(width: 8),
                           // _toggleBtn(
                           //   'SCHEDULED',
@@ -1093,7 +1104,7 @@ class _BuyNowScheduleSheetState extends State<_BuyNowScheduleSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Arriving in 20–30 min',
+                                      'Arriving in 5–10 min',
                                       style: TextStyle(
                                         fontWeight: FontWeight.w600,
                                         color: Color(0xFF1B5E20),
